@@ -1,6 +1,6 @@
 # NanZip Project State
 
-Last updated: 2026-11-28 Asia/Shanghai
+Last updated: 2026-12-03 Asia/Shanghai
 
 ## Purpose
 
@@ -33,6 +33,10 @@ Minimum deployment target: macOS 14
 ## Implemented features
 
 - Bandizip-style command bar, archive tree, multi-column table and bottom statistics.
+- Bandizip-style Settings window with General, File Association, Finder Menu, Extraction, Compression, View/Edit, Advanced, Password Manager and About sections.
+- UserDefaults-backed preferences that drive extraction, compression, confirmation, preview and window behavior.
+- Sortable archive table columns with persistent width/order/visibility customization.
+- Toolbar refresh, sidebar and preview-panel toggles; up-navigation and richer entry context menu.
 - Persistent native column width/order/visibility customization.
 - Archive browsing, folder navigation, filtering, preview and nested browsing.
 - Add, replace, delete and test archive entries.
@@ -69,6 +73,8 @@ Minimum deployment target: macOS 14
 - Keep-both, skip and overwrite extraction behavior: passing.
 - Batch extraction of two archives through the GUI/XPC path: passing.
 - GUI visual checks for archive table, persistent column hiding, document preview, nested ZIP browsing, batch workspace and compression settings: passing.
+- 2026-12-03 UI polish: debug and release builds pass; signed app bundle builds and launches. Settings window and toolbar changes were not visually inspected because screen capture permission was unavailable in that session.
+- `swift test` was not run on 2026-12-03 because the machine currently has command-line tools only and lacks `XCTest`.
 - RAR fixture test: pending.
 - CP932 fixture test: pending.
 - Developer ID signing/notarization runbook and script: complete; actual submission pending because this Mac has only an Apple Development identity and no `nanzip-notary` profile.

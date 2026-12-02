@@ -43,7 +43,6 @@ struct NanZipApp: App {
 
         Settings {
             SettingsView(model: model)
-                .frame(width: 520, height: 360)
         }
     }
 }

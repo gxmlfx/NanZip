@@ -81,4 +81,5 @@ struct NanZipQuickActionPayload {
 
 extension Notification.Name {
     static let nanZipQuickAction = Notification.Name("com.gxmlfx.nanzip.quick-action")
+    static let nanZipResetColumnCustomization = Notification.Name("com.gxmlfx.nanzip.reset-columns")
 }

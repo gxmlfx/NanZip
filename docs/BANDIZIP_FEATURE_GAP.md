@@ -10,6 +10,9 @@ This checklist compares NanZip with publicly documented Bandizip capabilities. I
 - [x] Left archive tree and central file table.
 - [x] Original size, packed size, compression ratio, modified date and method columns.
 - [x] Native column width, order and visibility customization with session persistence.
+- [x] Sortable archive table columns.
+- [x] Bandizip-style Settings window with General, File Association, Finder Menu, Extraction, Compression, View/Edit, Advanced, Password Manager and About sections.
+- [x] Persisted preferences for defaults, confirmation, preview, panels, post-processing and window behavior.
 - [x] Search inside archive.
 - [x] Extract all or selected files.
 - [x] Password-protected extraction and Keychain password manager.

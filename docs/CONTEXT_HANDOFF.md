@@ -1,6 +1,6 @@
 # Context Handoff
 
-Updated: 2026-11-28 (Asia/Shanghai)
+Updated: 2026-12-03 (Asia/Shanghai)
 
 ## Current release
 
@@ -33,9 +33,15 @@ Updated: 2026-11-28 (Asia/Shanghai)
 - ZIP repair creates a valid new archive from destroyed-central-directory input.
 - Batch extraction of two archives through GUI and XPC passes.
 - GUI shows archive preview, nested browser and persistent table-column customization.
+- Settings window now has Bandizip-style sidebar sections and a UserDefaults-backed `AppPreferences` store.
+- Preferences drive default extraction/compression settings, delete confirmation, auto-preview, panel visibility, auto-test, source trashing and window behavior.
+- Archive table supports click-to-sort columns; toolbar has refresh, sidebar and preview toggles.
+- 2026-12-03: `swift build` and the signed app bundle build pass; the app launches. Live Settings UI was not visually inspected because screen capture permission is unavailable on this machine.
 
 ## Known caveats
 
+- `swift test` currently needs a full Xcode installation; the active developer directory is Command Line Tools, so `XCTest` is unavailable. Use `NANZIP_SCRATCH` pointing inside the project when `$HOME/Library/Developer` is a dangling symlink.
+- Screen capture permission is unavailable in headless sessions, so Settings and toolbar visuals still need a human look.
 - Shared staging uses a narrow `/Users/Shared/NanZip/` temporary exception; a Mac App Store build needs an App Group or equivalent managed container.
 - RAR/RAR5 extraction has not yet been fixture-tested in this repository.
 - ZIP repair is intentionally limited to unencrypted Store/Deflate entries with recoverable local headers.

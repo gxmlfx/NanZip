@@ -1,10 +1,12 @@
 import NanZipCore
+import AppKit
 import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var preferences = AppPreferences.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,6 +55,11 @@ struct ContentView: View {
             perform: handleDrop(providers:)
         )
         .onOpenURL { model.handleOpenURL($0) }
+        .onExitCommand {
+            if preferences.escClosesWindow {
+                NSApp.keyWindow?.performClose(nil)
+            }
+        }
         .alert(
             "操作失败",
             isPresented: Binding(
@@ -81,6 +88,38 @@ struct ContentView: View {
                             : (model.mode == .compress ? "添加文件" : "添加任务"),
                         systemImage: model.mode == .extract ? "archivebox" : "plus"
                     )
+                }
+            }
+
+            ToolbarItemGroup(placement: .automatic) {
+                if model.mode == .extract, model.archiveURL != nil {
+                    Button {
+                        model.refreshCurrentArchive()
+                    } label: {
+                        Label("刷新归档", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(model.isBusy)
+
+                    Button {
+                        preferences.showSidebar.toggle()
+                    } label: {
+                        Label(
+                            preferences.showSidebar ? "隐藏侧边栏" : "显示侧边栏",
+                            systemImage: "sidebar.left"
+                        )
+                    }
+
+                    Button {
+                        preferences.showPreviewPane.toggle()
+                        if !preferences.showPreviewPane {
+                            model.clearPreview()
+                        }
+                    } label: {
+                        Label(
+                            preferences.showPreviewPane ? "隐藏预览面板" : "显示预览面板",
+                            systemImage: "sidebar.right"
+                        )
+                    }
                 }
             }
 
@@ -177,6 +216,13 @@ private struct WorkspaceHeaderView: View {
                     ProgressView().controlSize(.small)
                 }
 
+                SettingsLink {
+                    Label("设置", systemImage: "gearshape")
+                        .labelStyle(.iconOnly)
+                }
+                .buttonStyle(.borderless)
+                .help("打开设置（⌘,）")
+
                 Text("7-Zip")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -192,6 +238,7 @@ private struct WorkspaceHeaderView: View {
 
 private struct ArchiveWorkspaceView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var preferences = AppPreferences.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -201,8 +248,11 @@ private struct ArchiveWorkspaceView: View {
 
             HStack(spacing: 0) {
                 HSplitView {
-                    ArchiveSidebarView(model: model)
-                        .frame(minWidth: 170, idealWidth: 205, maxWidth: 280)
+                    if preferences.showSidebar {
+                        ArchiveSidebarView(model: model)
+                            .frame(minWidth: 170, idealWidth: 205, maxWidth: 280)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                    }
 
                     VStack(spacing: 0) {
                         ArchivePathBar(model: model)
@@ -211,7 +261,7 @@ private struct ArchiveWorkspaceView: View {
                     .frame(minWidth: 560)
                 }
 
-                if model.previewItem != nil {
+                if model.previewItem != nil, preferences.showPreviewPane {
                     Divider()
                     ArchivePreviewInspector(model: model)
                         .frame(minWidth: 280, idealWidth: 330, maxWidth: 420)
@@ -274,6 +324,8 @@ private struct ArchiveActionBar: View {
                         if let item = model.selectedItems.first { model.beginPreview(item) }
                     }
                     .disabled(!model.canPreviewSelected)
+                    Button("打开所选条目") { model.openSelectedItem() }
+                        .disabled(model.selectedItems.isEmpty)
                     Button("浏览嵌套归档") { model.openNestedArchive() }
                         .disabled(!model.canOpenNestedArchive)
                     Divider()
@@ -375,13 +427,14 @@ private struct ArchivePathBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if model.canNavigateBack {
+            if model.canNavigateBack || !model.selectedFolderPath.isEmpty {
                 Button {
-                    model.navigateBackFromNestedArchive()
+                    model.navigateUp()
                 } label: {
-                    Label("返回", systemImage: "chevron.left")
+                    Label("上一级", systemImage: "chevron.up")
                 }
                 .buttonStyle(.borderless)
+                .help("返回上一级文件夹")
             }
             Image(systemName: "folder")
                 .foregroundStyle(.secondary)
@@ -390,6 +443,11 @@ private struct ArchivePathBar: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer()
+            if !model.searchText.isEmpty {
+                Text("\(model.filteredItems.count) 项匹配")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             TextField("搜索归档", text: $model.searchText)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 220)
@@ -403,7 +461,12 @@ private struct ArchivePathBar: View {
 private struct ArchiveTableView: View {
     @ObservedObject var model: AppModel
     @State private var columnCustomization = TableColumnCustomization<ArchiveItem>()
+    @State private var sortOrder: [KeyPathComparator<ArchiveItem>] = []
     @AppStorage("nanzip.archive.columnCustomization.data") private var columnCustomizationData = Data()
+
+    private var displayedItems: [ArchiveItem] {
+        sortOrder.isEmpty ? model.filteredItems : model.filteredItems.sorted(using: sortOrder)
+    }
 
     var body: some View {
         Group {
@@ -423,72 +486,7 @@ private struct ArchiveTableView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Table(
-                    model.filteredItems,
-                    selection: $model.selectedIDs,
-                    columnCustomization: $columnCustomization
-                ) {
-                    TableColumn("名称") { (item: ArchiveItem) in
-                        Label {
-                            Text(item.name).lineLimit(1)
-                        } icon: {
-                            Image(systemName: item.isDirectory ? "folder.fill" : fileIcon(for: item))
-                                .foregroundStyle(item.isDirectory ? .blue : .secondary)
-                        }
-                    }
-                    .width(min: 200, ideal: 230)
-                    .customizationID("name")
-
-                    TableColumn("原始大小") { item in
-                        Text(item.isDirectory ? "—" : Formatting.bytes(item.size))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .width(min: 65, ideal: 72)
-                    .customizationID("originalSize")
-
-                    TableColumn("压缩后") { item in
-                        Text(item.isDirectory ? "—" : Formatting.bytes(item.compressedSize))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .width(min: 65, ideal: 72)
-                    .customizationID("packedSize")
-
-                    TableColumn("压缩率") { item in
-                        Text(ratioText(item))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    .width(min: 50, ideal: 55)
-                    .customizationID("ratio")
-
-                    TableColumn("修改日期") { item in
-                        Text(Formatting.date(item.modifiedAt))
-                            .foregroundStyle(.secondary)
-                    }
-                    .width(min: 100, ideal: 120)
-                    .customizationID("modified")
-
-                    TableColumn("方法") { item in
-                        Text(item.isDirectory ? "—" : (item.method.isEmpty ? "—" : item.method))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .width(min: 55, ideal: 65)
-                    .customizationID("method")
-                }
-                .tableStyle(.inset(alternatesRowBackgrounds: true))
-                .contextMenu(forSelectionType: ArchiveItem.ID.self) { ids in
-                    if ids.count == 1,
-                       let item = model.items.first(where: { ids.contains($0.id) }) {
-                        Button("预览") { model.beginPreview(item) }
-                            .disabled(item.isDirectory)
-                        Button("打开嵌套归档") { model.openNestedArchive() }
-                            .disabled(!ArchiveService.supportedExtensions.contains(
-                                (item.name as NSString).pathExtension.lowercased()
-                            ))
-                    }
-                }
+                archiveTable
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -502,6 +500,98 @@ private struct ArchiveTableView: View {
                 columnCustomizationData = data
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .nanZipResetColumnCustomization)) { _ in
+            columnCustomization = TableColumnCustomization<ArchiveItem>()
+        }
+    }
+
+    private var archiveTable: some View {
+        Table(
+            displayedItems,
+            selection: $model.selectedIDs,
+            sortOrder: $sortOrder,
+            columnCustomization: $columnCustomization
+        ) {
+            tableColumns
+        }
+        .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .contextMenu(forSelectionType: ArchiveItem.ID.self) { ids in
+            if ids.count == 1,
+               let item = model.items.first(where: { ids.contains($0.id) }) {
+                Button(item.isDirectory ? "进入文件夹" : "打开所选") {
+                    if item.isDirectory {
+                        model.enterFolder(item)
+                    } else {
+                        model.openSelectedItem()
+                    }
+                }
+                Divider()
+                Button("预览") { model.beginPreview(item) }
+                    .disabled(item.isDirectory)
+                Button("打开嵌套归档") { model.openNestedArchive() }
+                    .disabled(!ArchiveService.supportedExtensions.contains(
+                        (item.name as NSString).pathExtension.lowercased()
+                    ))
+                Divider()
+            }
+            if !ids.isEmpty {
+                Button(ids.count == 1 ? "复制路径" : "复制 \(ids.count) 个路径") {
+                    model.copySelectedPaths()
+                }
+            }
+        }
+    }
+
+    @TableColumnBuilder<ArchiveItem, KeyPathComparator<ArchiveItem>>
+    private var tableColumns: some TableColumnContent<ArchiveItem, KeyPathComparator<ArchiveItem>> {
+        TableColumn("名称", value: \.name) { (item: ArchiveItem) in
+            Label {
+                Text(item.name).lineLimit(1)
+            } icon: {
+                Image(systemName: item.isDirectory ? "folder.fill" : fileIcon(for: item))
+                    .foregroundStyle(item.isDirectory ? .blue : .secondary)
+            }
+        }
+        .width(min: 200, ideal: 230)
+        .customizationID("name")
+
+        TableColumn("原始大小", value: \.size) { item in
+            Text(item.isDirectory ? "—" : Formatting.bytes(item.size))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .width(min: 65, ideal: 72)
+        .customizationID("originalSize")
+
+        TableColumn("压缩后", value: \.compressedSize) { item in
+            Text(item.isDirectory ? "—" : Formatting.bytes(item.compressedSize))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .width(min: 65, ideal: 72)
+        .customizationID("packedSize")
+
+        TableColumn("压缩率", value: \.sortRatio) { item in
+            Text(ratioText(item))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .width(min: 50, ideal: 55)
+        .customizationID("ratio")
+
+        TableColumn("修改日期", value: \.modifiedSort) { item in
+            Text(Formatting.date(item.modifiedAt))
+                .foregroundStyle(.secondary)
+        }
+        .width(min: 100, ideal: 120)
+        .customizationID("modified")
+
+        TableColumn("方法", value: \.method) { item in
+            Text(item.isDirectory ? "—" : (item.method.isEmpty ? "—" : item.method))
+                .foregroundStyle(.tertiary)
+        }
+        .width(min: 55, ideal: 65)
+        .customizationID("method")
     }
 
     private func restoreColumnCustomization() {
@@ -533,6 +623,7 @@ private struct ArchiveTableView: View {
 
 private struct ArchivePreviewInspector: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var preferences = AppPreferences.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -554,12 +645,14 @@ private struct ArchivePreviewInspector: View {
                 .buttonStyle(.borderless)
                 .disabled(model.previewURL == nil)
                 Button {
+                    preferences.showPreviewPane = false
                     model.clearPreview()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
+                .help("关闭预览面板")
             }
             .padding(12)
             Divider()
@@ -1120,6 +1213,9 @@ private struct EmptyDropView: View {
             Text("也可以把文件拖入窗口")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("支持 ZIP、7Z、TAR.GZ、TAR.BZ2、TAR.XZ、RAR 及更多 7-Zip 可读格式")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
             Spacer()
         }
         .padding(30)
@@ -1207,6 +1303,9 @@ private struct StatusBarView: View {
                     Text("原始 \(Formatting.bytes(model.totalUncompressedSize))")
                 }
                 Text("归档 \(Formatting.bytes(model.archiveFileSize))")
+                if let ratio = model.archiveCompressionRatio {
+                    Text("压缩至 \(Int((ratio * 100).rounded()))%")
+                }
                 Spacer()
                 Text(model.statusMessage)
                     .foregroundStyle(.secondary)
@@ -1273,5 +1372,15 @@ private struct ArchiveFolderNode: Identifiable {
                 }
         }
         return children(of: "")
+    }
+}
+
+private extension ArchiveItem {
+    var sortRatio: Double {
+        compressionRatio ?? -1
+    }
+
+    var modifiedSort: Date {
+        modifiedAt ?? .distantPast
     }
 }

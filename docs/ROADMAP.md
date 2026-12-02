@@ -41,6 +41,7 @@ Status: complete.
 - [x] ZIP filename decoding for UTF-8, CP437, CP936/GBK and CP932/Shift-JIS.
 - [x] Password manager backed by Keychain.
 - [x] Column width/order/visibility customization with persistence.
+- [x] Bandizip-style preferences window backed by UserDefaults.
 - [x] Image/document/audio preview inside archives without full extraction.
 - [x] Nested archive browsing.
 - [x] Batch compression/extraction with per-item status.

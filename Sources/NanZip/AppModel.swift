@@ -30,6 +30,8 @@ enum WorkspaceMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    let preferences = AppPreferences.shared
+
     @Published var mode: WorkspaceMode = .extract
 
     @Published var archiveURL: URL?
@@ -89,6 +91,7 @@ final class AppModel: ObservableObject {
 
     init() {
         XPCSharedStorage.removeStaleDirectories()
+        applyPreferences()
         quickActionObserver = NotificationCenter.default.addObserver(
             forName: .nanZipQuickAction,
             object: nil,
@@ -245,6 +248,73 @@ final class AppModel: ObservableObject {
 
     var compressionFormatSupportsEncryption: Bool {
         compressionFormat.supportsEncryption
+    }
+
+    var archiveCompressionRatio: Double? {
+        let original = totalUncompressedSize
+        guard original > 0 else { return nil }
+        return Double(totalCompressedSize) / Double(original)
+    }
+
+    func applyPreferences() {
+        extractionPolicy = preferences.defaultExtractionPolicy
+        overwritePolicy = preferences.defaultOverwritePolicy
+        compressionFilenameEncoding = preferences.defaultFilenameEncoding
+        compressionFormat = preferences.defaultCompressionFormat
+        compressionLevel = preferences.defaultCompressionLevel
+        compressionVolumeChoice = preferences.defaultVolume
+        rememberPassword = preferences.rememberExtractedPasswords
+    }
+
+    func refreshCurrentArchive() {
+        guard let archiveURL, !isBusy else { return }
+        let folder = selectedFolderPath
+        let destination = destinationURL
+        let destinationWasUserSelected = destinationIsUserSelected
+        loadArchive(archiveURL)
+        selectedFolderPath = folder
+        if destinationWasUserSelected {
+            destinationURL = destination
+            destinationIsUserSelected = true
+        }
+    }
+
+    func navigateUp() {
+        guard !selectedFolderPath.isEmpty else {
+            if canNavigateBack { navigateBackFromNestedArchive() }
+            return
+        }
+        let components = selectedFolderPath.split(separator: "/")
+        selectedFolderPath = components.dropLast().joined(separator: "/")
+        selectedIDs = []
+    }
+
+    func enterFolder(_ item: ArchiveItem) {
+        guard item.isDirectory else { return }
+        selectedFolderPath = item.path
+        selectedIDs = []
+        searchText = ""
+    }
+
+    func openSelectedItem() {
+        guard let item = selectedItems.first else { return }
+        if item.isDirectory {
+            enterFolder(item)
+        } else if ArchiveService.supportedExtensions.contains(
+            (item.name as NSString).pathExtension.lowercased()
+        ) {
+            openNestedArchive()
+        } else {
+            beginPreview(item)
+        }
+    }
+
+    func copySelectedPaths() {
+        let paths = selectedItems.map(\.path)
+        guard !paths.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(paths.joined(separator: "\n"), forType: .string)
+        statusMessage = "已复制 \(paths.count) 个归档内部路径"
     }
 
     func selectMode(_ newMode: WorkspaceMode) {
@@ -533,6 +603,10 @@ final class AppModel: ObservableObject {
     }
 
     func updatePreviewForSelection() {
+        guard preferences.autoPreviewSelection, preferences.showPreviewPane else {
+            clearPreview()
+            return
+        }
         guard selectedItems.count == 1,
               let item = selectedItems.first,
               !item.isDirectory else {
@@ -662,13 +736,15 @@ final class AppModel: ObservableObject {
 
     func deleteSelectedEntries() {
         guard let archiveURL, !selectedEntryPaths.isEmpty else { return }
-        let alert = NSAlert()
-        alert.messageText = "删除归档中的所选内容？"
-        alert.informativeText = "将从 \(archiveURL.lastPathComponent) 中删除 \(selectedEntryPaths.count) 个条目。原始磁盘文件不会受影响。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "删除")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if preferences.confirmBeforeDelete {
+            let alert = NSAlert()
+            alert.messageText = "删除归档中的所选内容？"
+            alert.informativeText = "将从 \(archiveURL.lastPathComponent) 中删除 \(selectedEntryPaths.count) 个条目。原始磁盘文件不会受影响。"
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "删除")
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
 
         let paths = selectedEntryPaths
         let operationID = UUID().uuidString
@@ -833,8 +909,38 @@ final class AppModel: ObservableObject {
                 isCompressing = false
                 activeXPCOperationID = nil
                 compressionProgress = 1
-                compressionStatusMessage = "已创建 \(summary.outputURL.lastPathComponent)"
-                statusMessage = compressionStatusMessage
+                var message = "已创建 \(summary.outputURL.lastPathComponent)"
+                var verificationPassed = true
+                if preferences.autoTestAfterCompression {
+                    compressionStatusMessage = "正在验证 \(summary.outputURL.lastPathComponent)…"
+                    let testRequest = ArchiveXPCRequest(
+                        operationID: UUID().uuidString,
+                        operation: .test,
+                        archivePath: summary.outputURL.path,
+                        password: options.password
+                    )
+                    do {
+                        try await Task.detached(priority: .userInitiated) {
+                            try ArchiveOperationBridge.test(testRequest)
+                        }.value
+                        message += " · 完整性验证通过"
+                    } catch {
+                        verificationPassed = false
+                        message += " · 完整性验证未通过"
+                    }
+                }
+                compressionStatusMessage = message
+                statusMessage = message
+                if preferences.trashSourcesAfterCompression, verificationPassed {
+                    for input in inputs {
+                        try? FileManager.default.trashItem(at: input, resultingItemURL: nil)
+                    }
+                    compressionInputs.removeAll()
+                    self.compressionDestinationURL = nil
+                    compressionDestinationIsUserSelected = false
+                    compressionStatusMessage = message + " · 源文件已移到废纸篓"
+                    statusMessage = compressionStatusMessage
+                }
             } catch {
                 isCompressing = false
                 activeXPCOperationID = nil
@@ -1240,6 +1346,9 @@ final class AppModel: ObservableObject {
                 statusMessage = "已解压 \(summary.extractedFiles) 个文件\(skipped)"
                 if rememberPassword, let passphrase, !passphrase.isEmpty {
                     try? PasswordStore.save(password: passphrase, for: archiveURL)
+                }
+                if preferences.revealAfterExtraction {
+                    NSWorkspace.shared.activateFileViewerSelecting([resolvedDestination])
                 }
             } catch {
                 isExtracting = false

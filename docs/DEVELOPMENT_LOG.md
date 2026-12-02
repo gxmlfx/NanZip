@@ -225,3 +225,38 @@ Verification:
 - Full app, XPC and extensions sign and deep-verify.
 - Notarization script was exercised and correctly refused the local Apple Development certificate; an actual Developer ID/notary submission remains blocked on missing Developer ID credentials in the local environment.
 - `security find-identity` reports only `Apple Development`; `notarytool history --keychain-profile nanzip-notary` reports no stored profile.
+
+## 2026-12-03 — Bandizip-style preferences and workspace polish
+
+User requirements:
+
+- Continue NanZip and polish the UI against Bandizip.
+- Add a real settings page.
+
+Implemented:
+
+- Added `AppPreferences`, a UserDefaults-backed preference store shared by the app model and Settings window.
+- Rebuilt the Settings window with a Bandizip-style sidebar: General, File Association, Finder Menu, Extraction, Compression, View/Edit, Advanced, Password Manager and About.
+- Preferences now drive real behavior:
+  - quit-after-last-window and Esc-to-close.
+  - delete-entry confirmation.
+  - automatic preview and panel visibility.
+  - default extraction destination, overwrite policy and filename encoding.
+  - remember-extracted-password and reveal-in-Finder.
+  - default compression format, level and split volume.
+  - post-compression integrity test and optional source-file trash.
+- Added a Settings gear and `SettingsLink` to the workspace header.
+- Added toolbar refresh, sidebar and preview toggles.
+- Made archive table columns sortable while keeping column customization persistence.
+- Added an up-navigation button, search-result count and richer row context menu (open, preview, nested archive, copy paths).
+- Added an archive compression ratio to the status bar and an Esc-to-close command.
+- Added a column-layout reset action wired through a notification.
+
+Verification:
+
+- `swift build` debug: passing.
+- Release products and the signed `build/NanZip.app` bundle: building and signing via `Scripts/build-app.sh`.
+- App launched without a crash after the change.
+- `swift test` could not run in this environment: command-line tools only, so `XCTest` is unavailable.
+- No visual inspection was possible: screen capture permission is not available in this session.
+

@@ -63,7 +63,7 @@ enum ZIPFilenameCodec {
         return zip(rawItems, decoded).map { item, path in
             ArchiveNameMapping(
                 rawPath: item.path,
-                displayPath: path.replacingOccurrences(of: "\\", with: "/"),
+                displayPath: ArchivePathNormalizer.normalize(path),
                 isDirectory: item.isDirectory
             )
         }

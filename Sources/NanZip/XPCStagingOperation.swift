@@ -38,6 +38,7 @@ final class XPCStagingOperation {
         stagedDestinationURL = nil
         xpcRequest = request
 
+        do {
         switch request.operation {
         case .ping:
             return
@@ -140,6 +141,10 @@ final class XPCStagingOperation {
                 .replacingArchivePath(stagedArchive.path)
                 .replacingDestinationPath(stagedOutput.path)
                 .replacingStagingRoot(root.path)
+        }
+        } catch {
+            try? FileManager.default.removeItem(at: root)
+            throw error
         }
     }
 

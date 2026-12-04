@@ -20,7 +20,7 @@ struct NanZipApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup {
+        Window("NanZip", id: "main") {
             ContentView(model: model)
                 .frame(minWidth: 900, minHeight: 560)
         }

@@ -38,11 +38,12 @@ final class AppModel: ObservableObject {
     @Published var items: [ArchiveItem] = []
     @Published var selectedIDs: Set<ArchiveItem.ID> = []
     @Published var selectedFolderPath = ""
+    @Published var expandedFolderPaths: Set<String> = []
     @Published var searchText = ""
     @Published var destinationURL: URL?
     @Published var destinationIsUserSelected = false
     @Published var password = ""
-    @Published var overwritePolicy: ArchiveOverwritePolicy = .keepBoth
+    @Published var overwritePolicy: ArchiveOverwritePolicy = .ask
     @Published var isLoading = false
     @Published var isExtracting = false
     @Published var isEditingArchive = false
@@ -88,9 +89,19 @@ final class AppModel: ObservableObject {
     private var previewWorkingDirectory: URL?
     private var quickActionObserver: NSObjectProtocol?
     private var pendingQuickExtractionPolicy: ExtractionDestinationPolicy?
+    private var retainedSecurityScopes: [URL] = []
+    private var quickActionProgressController: QuickActionProgressController?
+    private var isBackgroundQuickAction = false
+    private var backgroundActionLaunchedHidden = false
+    private var backgroundHideTask: Task<Void, Never>?
+    private var backgroundWindowObserver: NSObjectProtocol?
+    private let launchTimestamp = Date()
+    private var impliedDirectoryIDs: [String: UUID] = [:]
+    private let securityScopedFolderKey = "nanzip.securityScopedFolderBookmarks"
 
     init() {
         XPCSharedStorage.removeStaleDirectories()
+        restoreSecurityScopedFolders()
         applyPreferences()
         quickActionObserver = NotificationCenter.default.addObserver(
             forName: .nanZipQuickAction,
@@ -107,6 +118,9 @@ final class AppModel: ObservableObject {
     deinit {
         if let quickActionObserver {
             NotificationCenter.default.removeObserver(quickActionObserver)
+        }
+        for url in retainedSecurityScopes {
+            url.stopAccessingSecurityScopedResource()
         }
     }
 
@@ -296,13 +310,30 @@ final class AppModel: ObservableObject {
         searchText = ""
     }
 
+    func toggleFolderExpansion(_ path: String) {
+        if expandedFolderPaths.contains(path) {
+            expandedFolderPaths.remove(path)
+        } else {
+            expandedFolderPaths.insert(path)
+        }
+    }
+
+    func folderHasChildren(_ path: String) -> Bool {
+        items.contains { $0.parentPath == path }
+    }
+
     func openSelectedItem() {
         guard let item = selectedItems.first else { return }
+        openItem(item)
+    }
+
+    func openItem(_ item: ArchiveItem) {
         if item.isDirectory {
             enterFolder(item)
         } else if ArchiveService.supportedExtensions.contains(
             (item.name as NSString).pathExtension.lowercased()
         ) {
+            selectedIDs = [item.id]
             openNestedArchive()
         } else {
             beginPreview(item)
@@ -344,18 +375,37 @@ final class AppModel: ObservableObject {
         openArchive(url)
     }
 
-    func presentDestinationPanel() {
+    func presentDestinationPanel(message: String? = nil) {
+        NSApp.activate(ignoringOtherApps: true)
         let panel = NSOpenPanel()
         panel.title = "选择解压位置"
         panel.prompt = "选择"
+        if let message {
+            panel.message = message
+        }
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.directoryURL = destinationURL
+        if let destinationURL {
+            let existing = existingAncestor(of: destinationURL)
+            panel.directoryURL = existing.deletingLastPathComponent()
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        retainSecurityScope(for: url)
+        rememberSecurityScopedFolder(url)
         destinationURL = url
         destinationIsUserSelected = true
+    }
+
+    private func existingAncestor(of url: URL) -> URL {
+        var candidate = url.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: candidate.path) {
+            let parent = candidate.deletingLastPathComponent()
+            if parent.path == candidate.path { break }
+            candidate = parent
+        }
+        return candidate
     }
 
     func presentCompressionInputPanel() {
@@ -381,6 +431,7 @@ final class AppModel: ObservableObject {
             panel.allowedContentTypes = [type]
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        retainSecurityScope(for: url)
         compressionDestinationURL = url
         compressionDestinationIsUserSelected = true
     }
@@ -390,7 +441,9 @@ final class AppModel: ObservableObject {
         let existing = Set(compressionInputs.map { $0.standardizedFileURL.path })
         var updated = compressionInputs
         for url in urls where !existing.contains(url.standardizedFileURL.path) {
-            updated.append(url.standardizedFileURL)
+            let standardized = url.standardizedFileURL
+            retainSecurityScope(for: standardized)
+            updated.append(standardized)
         }
         compressionInputs = updated
         if compressionDestinationURL == nil {
@@ -418,6 +471,7 @@ final class AppModel: ObservableObject {
     }
 
     func openArchive(_ url: URL) {
+        retainSecurityScope(for: url)
         cleanupBreadcrumbTemporaryDirectories(after: 0)
         archiveBreadcrumbs = [
             ArchiveBreadcrumb(
@@ -437,6 +491,7 @@ final class AppModel: ObservableObject {
         items = []
         selectedIDs = []
         selectedFolderPath = ""
+        expandedFolderPaths.removeAll()
         searchText = ""
         progress = 0
         currentPath = ""
@@ -467,7 +522,7 @@ final class AppModel: ObservableObject {
                 }.value
 
                 if Task.isCancelled { return }
-                items = loadedItems
+                items = addingImpliedDirectories(to: loadedItems)
                 isLoading = false
                 activeXPCOperationID = nil
                 statusMessage = loadedItems.isEmpty
@@ -490,7 +545,9 @@ final class AppModel: ObservableObject {
                 activeXPCOperationID = nil
                 pendingQuickExtractionPolicy = nil
                 items = []
+                presentBackgroundError(error)
                 handle(error)
+                finishBackgroundQuickAction()
             }
         }
     }
@@ -583,11 +640,13 @@ final class AppModel: ObservableObject {
 
     func extractSmart() {
         extractionPolicy = .smart
+        destinationIsUserSelected = false
         extractAll()
     }
 
     func extractHere() {
         extractionPolicy = .here
+        destinationIsUserSelected = false
         extractAll()
     }
 
@@ -678,6 +737,9 @@ final class AppModel: ObservableObject {
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
         let files = panel.urls
+        for file in files {
+            retainSecurityScope(for: file)
+        }
         let operationID = UUID().uuidString
         let request = ArchiveXPCRequest(
             operationID: operationID,
@@ -711,6 +773,7 @@ final class AppModel: ObservableObject {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let sourceURL = panel.url else { return }
+        retainSecurityScope(for: sourceURL)
 
         let operationID = UUID().uuidString
         let request = ArchiveXPCRequest(
@@ -799,6 +862,7 @@ final class AppModel: ObservableObject {
             panel.allowedContentTypes = [zipType]
         }
         guard panel.runModal() == .OK, let output = panel.url else { return }
+        retainSecurityScope(for: output)
         repairCurrentZIP(to: output)
     }
 
@@ -978,7 +1042,9 @@ final class AppModel: ObservableObject {
         guard panel.runModal() == .OK else { return }
         let existing = Set(batchItems.map { $0.url.standardizedFileURL.path })
         for url in panel.urls where !existing.contains(url.standardizedFileURL.path) {
-            batchItems.append(BatchQueueItem(url: url.standardizedFileURL))
+            let standardized = url.standardizedFileURL
+            retainSecurityScope(for: standardized)
+            batchItems.append(BatchQueueItem(url: standardized))
         }
         batchStatusMessage = "已添加 \(batchItems.count) 个项目"
     }
@@ -992,7 +1058,10 @@ final class AppModel: ObservableObject {
         panel.canCreateDirectories = true
         panel.directoryURL = batchOutputDirectory
         guard panel.runModal() == .OK else { return }
-        batchOutputDirectory = panel.url
+        if let url = panel.url {
+            retainSecurityScope(for: url)
+            batchOutputDirectory = url
+        }
     }
 
     func clearBatchQueue() {
@@ -1163,10 +1232,115 @@ final class AppModel: ObservableObject {
     }
 
     private func handleQuickAction(_ payload: NanZipQuickActionPayload) {
+        guard !payload.urls.isEmpty else { return }
+        beginBackgroundQuickActionIfNeeded(for: payload.action)
+        if payload.urls.allSatisfy(hasFileAccess) {
+            performQuickAction(payload)
+        } else {
+            requestFolderAccess(for: payload.urls) { [weak self] in
+                self?.performQuickAction(payload)
+            }
+        }
+    }
+
+    private func beginBackgroundQuickActionIfNeeded(for action: NanZipQuickAction) {
+        switch action {
+        case .extractSmart, .extractHere, .extractChoose:
+            break
+        case .compress, .extract:
+            return
+        }
+        guard !isBackgroundQuickAction else { return }
+        isBackgroundQuickAction = true
+
+        let controller = quickActionProgress
+        let justLaunched = Date().timeIntervalSince(launchTimestamp) < 3
+        let mainWindowVisible = NSApp.windows.contains {
+            $0.isVisible && $0 !== controller.window
+        }
+        backgroundActionLaunchedHidden = justLaunched || !mainWindowVisible
+
+        if backgroundActionLaunchedHidden {
+            NSApp.setActivationPolicy(.accessory)
+            hideNonProgressWindows()
+            backgroundHideTask?.cancel()
+            backgroundHideTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    guard let self, self.isBackgroundQuickAction else { return }
+                    self.hideNonProgressWindows()
+                    do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+                }
+            }
+            backgroundWindowObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.isBackgroundQuickAction else { return }
+                    self.hideNonProgressWindows()
+                }
+            }
+        }
+        controller.show()
+    }
+
+    private var quickActionProgress: QuickActionProgressController {
+        if let quickActionProgressController { return quickActionProgressController }
+        let controller = QuickActionProgressController(model: self)
+        quickActionProgressController = controller
+        return controller
+    }
+
+    private func hideNonProgressWindows() {
+        let keep = quickActionProgressController?.window
+        for window in NSApp.windows where window !== keep {
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.orderOut(nil)
+        }
+    }
+
+    private func finishBackgroundQuickAction() {
+        guard isBackgroundQuickAction else { return }
+        isBackgroundQuickAction = false
+        backgroundHideTask?.cancel()
+        backgroundHideTask = nil
+        if let backgroundWindowObserver {
+            NotificationCenter.default.removeObserver(backgroundWindowObserver)
+            self.backgroundWindowObserver = nil
+        }
+        quickActionProgressController?.close()
+        if backgroundActionLaunchedHidden {
+            backgroundActionLaunchedHidden = false
+            hideNonProgressWindows()
+            exit(0)
+        }
+    }
+
+    private func presentBackgroundError(_ error: Error) {
+        guard isBackgroundQuickAction else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "解压失败"
+        alert.informativeText = (error as? LocalizedError)?.errorDescription
+            ?? error.localizedDescription
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+    }
+
+    private func performQuickAction(_ payload: NanZipQuickActionPayload) {
         guard let first = payload.urls.first else { return }
         switch payload.action {
         case .compress:
             addCompressionInputs(payload.urls)
+        case .extract:
+            pendingQuickExtractionPolicy = nil
+            openArchive(first)
+        case .extractSmart:
+            pendingQuickExtractionPolicy = .smart
+            openArchive(first)
         case .extractHere:
             pendingQuickExtractionPolicy = .here
             openArchive(first)
@@ -1182,7 +1356,7 @@ final class AppModel: ObservableObject {
 
     func handleOpenURL(_ url: URL) {
         guard url.scheme?.lowercased() == "nanzip" else {
-            handleDroppedURLs([url])
+            handleFileOpen(url)
             return
         }
 
@@ -1192,34 +1366,111 @@ final class AppModel: ObservableObject {
             .value
         let paths = decodePaths(pathPayload)
         guard !paths.isEmpty else { return }
+        let urls = paths.map { URL(fileURLWithPath: $0) }
 
         switch url.host?.lowercased() {
         case "extract":
-            if let first = paths.first {
-                openArchive(URL(fileURLWithPath: first))
-            }
+            handleQuickAction(NanZipQuickActionPayload(action: .extract, urls: urls))
         case "smart-extract":
-            if let first = paths.first {
-                pendingQuickExtractionPolicy = .smart
-                openArchive(URL(fileURLWithPath: first))
-            }
+            handleQuickAction(NanZipQuickActionPayload(action: .extractSmart, urls: urls))
         case "extract-here":
-            if let first = paths.first {
-                pendingQuickExtractionPolicy = .here
-                openArchive(URL(fileURLWithPath: first))
-            }
+            handleQuickAction(NanZipQuickActionPayload(action: .extractHere, urls: urls))
         case "extract-choose":
-            if let first = paths.first {
-                pendingQuickExtractionPolicy = nil
-                openArchive(URL(fileURLWithPath: first))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                    self?.presentDestinationPanel()
-                }
-            }
+            handleQuickAction(NanZipQuickActionPayload(action: .extractChoose, urls: urls))
         case "compress":
-            addCompressionInputs(paths.map { URL(fileURLWithPath: $0) })
+            handleQuickAction(NanZipQuickActionPayload(action: .compress, urls: urls))
         default:
-            handleDroppedURLs(paths.map { URL(fileURLWithPath: $0) })
+            handleDroppedURLs(urls)
+        }
+    }
+
+    private func handleFileOpen(_ url: URL) {
+        if hasFileAccess(url) {
+            handleDroppedURLs([url])
+            return
+        }
+        requestFolderAccess(for: [url]) { [weak self] in
+            self?.handleDroppedURLs([url])
+        }
+    }
+
+    private func hasFileAccess(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+            return false
+        }
+        if isDirectory.boolValue {
+            return (try? FileManager.default.contentsOfDirectory(atPath: path)) != nil
+        }
+        // isReadableFile can return true even when the sandbox denies the open,
+        // so probe an actual read instead.
+        guard let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 1)) != nil
+    }
+
+    private func requestFolderAccess(for urls: [URL], then action: @escaping () -> Void) {
+        guard let first = urls.first else { return }
+        let folder = first.deletingLastPathComponent()
+        NSApp.activate(ignoringOtherApps: true)
+
+        let panel = NSOpenPanel()
+        panel.title = "授权访问"
+        panel.message = "macOS 尚未允许 NanZip 访问所选项目。请选择包含这些项目的文件夹（\(folder.lastPathComponent)），NanZip 会记住该授权。"
+        panel.prompt = "授权"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.directoryURL = folder.deletingLastPathComponent()
+
+        guard panel.runModal() == .OK, let chosen = panel.url else {
+            statusMessage = "已取消访问授权"
+            finishBackgroundQuickAction()
+            return
+        }
+        let chosenPath = chosen.standardizedFileURL.path
+        let covered = urls.allSatisfy { url in
+            let path = url.standardizedFileURL.path
+            return path == chosenPath || path.hasPrefix(chosenPath + "/")
+        }
+        guard covered else {
+            errorMessage = "所选文件夹不包含需要访问的项目：\(chosen.path)"
+            finishBackgroundQuickAction()
+            return
+        }
+
+        rememberSecurityScopedFolder(chosen)
+        action()
+    }
+
+    private func rememberSecurityScopedFolder(_ folder: URL) {
+        retainSecurityScope(for: folder)
+        guard let data = try? folder.bookmarkData(
+            options: .withSecurityScope,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) else { return }
+        var stored = UserDefaults.standard.array(forKey: securityScopedFolderKey) as? [Data] ?? []
+        stored.append(data)
+        if stored.count > 50 { stored.removeFirst(stored.count - 50) }
+        UserDefaults.standard.set(stored, forKey: securityScopedFolderKey)
+    }
+
+    private func restoreSecurityScopedFolders() {
+        guard let stored = UserDefaults.standard.array(forKey: securityScopedFolderKey) as? [Data] else {
+            return
+        }
+        for data in stored {
+            var stale = false
+            guard let url = try? URL(
+                resolvingBookmarkData: data,
+                options: .withSecurityScope,
+                relativeTo: nil,
+                bookmarkDataIsStale: &stale
+            ) else { continue }
+            retainSecurityScope(for: url)
         }
     }
 
@@ -1280,29 +1531,33 @@ final class AppModel: ObservableObject {
         totalBytes: Int64,
         label: String
     ) {
-        guard let archiveURL else { return }
-        if !destinationIsUserSelected {
-            presentDestinationPanel()
-            guard destinationIsUserSelected, destinationURL != nil else { return }
-        }
-        if extractionPolicy == .custom && destinationURL == nil {
-            presentDestinationPanel()
+        guard let archiveURL else {
+            finishBackgroundQuickAction()
             return
         }
-        let requestedDestination = destinationURL ?? suggestedExtractionDestination(for: archiveURL)
-        let resolvedDestination = ExtractionDestinationResolver.resolve(
-            archiveURL: archiveURL,
-            items: items,
-            policy: extractionPolicy,
-            customDestination: requestedDestination
-        )
+
+        if extractionPolicy == .custom, destinationURL == nil, !destinationIsUserSelected {
+            presentDestinationPanel()
+            guard destinationIsUserSelected, destinationURL != nil else {
+                finishBackgroundQuickAction()
+                return
+            }
+        }
+
+        guard let resolvedDestination = resolveExtractionDestination(for: archiveURL) else {
+            finishBackgroundQuickAction()
+            return
+        }
         destinationURL = resolvedDestination
 
         let effectivePolicy = resolveAskPolicyIfNeeded(
             destination: resolvedDestination,
             selectedPaths: selectedPaths
         )
-        guard let effectivePolicy else { return }
+        guard let effectivePolicy else {
+            finishBackgroundQuickAction()
+            return
+        }
 
         let token = CancellationToken()
         cancellationToken = token
@@ -1340,32 +1595,133 @@ final class AppModel: ObservableObject {
                 isExtracting = false
                 activeXPCOperationID = nil
                 progress = 1
-                let skipped = summary.skippedEntries > 0
-                    ? "，跳过 \(summary.skippedEntries) 个特殊条目"
-                    : ""
-                statusMessage = "已解压 \(summary.extractedFiles) 个文件\(skipped)"
+                statusMessage = "已解压 \(summary.extractedFiles) 个文件到 \(resolvedDestination.lastPathComponent)"
                 if rememberPassword, let passphrase, !passphrase.isEmpty {
                     try? PasswordStore.save(password: passphrase, for: archiveURL)
                 }
-                if preferences.revealAfterExtraction {
+                if preferences.revealAfterExtraction, !isBackgroundQuickAction {
                     NSWorkspace.shared.activateFileViewerSelecting([resolvedDestination])
                 }
+                finishBackgroundQuickAction()
             } catch {
                 isExtracting = false
                 activeXPCOperationID = nil
                 if case ArchiveError.cancelled = error {
                     statusMessage = "已取消解压"
+                    finishBackgroundQuickAction()
                     return
                 }
                 if let xpcError = error as? ArchiveXPCClientError,
                    case .remote(let message) = xpcError,
                    message.contains("取消") {
                     statusMessage = "已取消解压"
+                    finishBackgroundQuickAction()
                     return
                 }
+                presentBackgroundError(error)
                 handle(error)
+                finishBackgroundQuickAction()
             }
         }
+    }
+
+    private func resolveExtractionDestination(for archiveURL: URL) -> URL? {
+        // A folder the user explicitly chose always wins. The extraction policy
+        // only decides automatic placement when no folder has been chosen.
+        if destinationIsUserSelected, let selected = destinationURL {
+            if ensureWritableDirectory(selected) {
+                return selected
+            }
+            return requestWritableDestination(reason: "无法写入所选的解压位置。")
+        }
+
+        let requested = destinationURL ?? suggestedExtractionDestination(for: archiveURL)
+        let automatic = ExtractionDestinationResolver.resolve(
+            archiveURL: archiveURL,
+            items: items,
+            policy: extractionPolicy,
+            customDestination: requested
+        )
+        if ensureWritableDirectory(automatic) {
+            return automatic
+        }
+        return requestWritableDestination(reason: "NanZip 没有自动解压位置的写入权限。")
+    }
+
+    private func ensureWritableDirectory(_ url: URL) -> Bool {
+        let fileManager = FileManager.default
+        do {
+            try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
+            let probe = url.appendingPathComponent(".nanzip-write-test-\(UUID().uuidString)")
+            defer { try? fileManager.removeItem(at: probe) }
+            try Data().write(to: probe, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func requestWritableDestination(reason: String) -> URL? {
+        presentDestinationPanel(message: "\(reason)请选择一个可写入的文件夹。")
+        guard destinationIsUserSelected, let chosen = destinationURL else { return nil }
+        guard ensureWritableDirectory(chosen) else {
+            errorMessage = "仍无法写入所选位置：\(chosen.path)"
+            return nil
+        }
+        return chosen
+    }
+
+    private func retainSecurityScope(for url: URL) {
+        guard !retainedSecurityScopes.contains(where: { $0.path == url.path }) else { return }
+        if url.startAccessingSecurityScopedResource() {
+            retainedSecurityScopes.append(url)
+        }
+    }
+
+    private func addingImpliedDirectories(to items: [ArchiveItem]) -> [ArchiveItem] {
+        let existingDirectories = Set(items.filter(\.isDirectory).map(\.path))
+        var implied: [ArchiveItem] = []
+        var seen = Set<String>()
+
+        for item in items {
+            let components = item.path.split(separator: "/").map(String.init)
+            let directoryComponents = Array(components.dropLast())
+            guard !directoryComponents.isEmpty else { continue }
+
+            var path = ""
+            for component in directoryComponents {
+                path = path.isEmpty ? component : path + "/" + component
+                guard !existingDirectories.contains(path), !seen.contains(path) else { continue }
+                seen.insert(path)
+                implied.append(
+                    ArchiveItem(
+                        id: impliedDirectoryID(for: path),
+                        path: path,
+                        size: 0,
+                        compressedSize: 0,
+                        modifiedAt: nil,
+                        isDirectory: true,
+                        isSymlink: false,
+                        isEncrypted: false,
+                        method: ""
+                    )
+                )
+            }
+        }
+
+        guard !implied.isEmpty else { return items }
+        return (items + implied).sorted {
+            $0.path.localizedStandardCompare($1.path) == .orderedAscending
+        }
+    }
+
+    private func impliedDirectoryID(for path: String) -> UUID {
+        if let existing = impliedDirectoryIDs[path] {
+            return existing
+        }
+        let id = UUID()
+        impliedDirectoryIDs[path] = id
+        return id
     }
 
     private func resolveAskPolicyIfNeeded(
@@ -1482,12 +1838,15 @@ final class AppModel: ObservableObject {
             return
         }
 
+        let message: String
         if let localized = error as? LocalizedError,
            let description = localized.errorDescription {
-            errorMessage = description
+            message = description
         } else {
-            errorMessage = error.localizedDescription
+            message = error.localizedDescription
         }
+        NSLog("NanZip operation failed: \(message)")
+        errorMessage = message
         statusMessage = "操作失败"
         if mode == .compress {
             compressionStatusMessage = "压缩任务失败"

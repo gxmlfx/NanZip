@@ -420,7 +420,25 @@ private struct ArchiveTableView: View {
     @AppStorage("nanzip.archive.columnCustomization.data") private var columnCustomizationData = Data()
 
     private var displayedItems: [ArchiveItem] {
-        sortOrder.isEmpty ? model.filteredItems : model.filteredItems.sorted(using: sortOrder)
+        let query = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !query.isEmpty {
+            return sortOrder.isEmpty ? model.filteredItems : model.filteredItems.sorted(using: sortOrder)
+        }
+        var rows: [ArchiveItem] = []
+        func appendChildren(of parent: String) {
+            var children = model.items.filter { $0.parentPath == parent }
+            if !sortOrder.isEmpty {
+                children.sort(using: sortOrder)
+            }
+            for child in children {
+                rows.append(child)
+                if child.isDirectory, model.expandedFolderPaths.contains(child.path) {
+                    appendChildren(of: child.path)
+                }
+            }
+        }
+        appendChildren(of: model.selectedFolderPath)
+        return rows
     }
 
     var body: some View {
@@ -431,7 +449,7 @@ private struct ArchiveTableView: View {
                 } description: {
                     Text("正在读取归档目录…")
                 }
-            } else if model.filteredItems.isEmpty {
+            } else if displayedItems.isEmpty {
                 ContentUnavailableView(
                     model.searchText.isEmpty ? "此文件夹为空" : "没有匹配的文件",
                     systemImage: model.searchText.isEmpty ? "folder" : "magnifyingglass"
@@ -489,18 +507,41 @@ private struct ArchiveTableView: View {
                     model.copySelectedPaths()
                 }
             }
+        } primaryAction: { ids in
+            guard ids.count == 1,
+                  let item = model.items.first(where: { ids.contains($0.id) }) else { return }
+            model.openItem(item)
         }
     }
 
     @TableColumnBuilder<ArchiveItem, KeyPathComparator<ArchiveItem>>
     private var tableColumns: some TableColumnContent<ArchiveItem, KeyPathComparator<ArchiveItem>> {
         TableColumn("名称", value: \.name) { (item: ArchiveItem) in
-            Label {
-                Text(item.name).lineLimit(1)
-            } icon: {
-                Image(systemName: item.isDirectory ? "folder.fill" : fileIcon(for: item))
-                    .foregroundStyle(item.isDirectory ? .blue : .secondary)
+            HStack(spacing: 4) {
+                if item.isDirectory, model.folderHasChildren(item.path) {
+                    Button {
+                        model.toggleFolderExpansion(item.path)
+                    } label: {
+                        Image(systemName: model.expandedFolderPaths.contains(item.path)
+                            ? "chevron.down" : "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 12, height: 12)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                } else {
+                    Color.clear.frame(width: 12, height: 12)
+                }
+                Label {
+                    Text(item.name).lineLimit(1)
+                } icon: {
+                    Image(systemName: item.isDirectory ? "folder.fill" : fileIcon(for: item))
+                        .foregroundStyle(item.isDirectory ? .blue : .secondary)
+                }
+                .onDrag { dragProvider(for: item) }
             }
+            .padding(.leading, CGFloat(indentLevel(for: item)) * 14)
         }
         .width(min: 200, ideal: 230)
         .customizationID("name")
@@ -542,6 +583,59 @@ private struct ArchiveTableView: View {
         }
         .width(min: 55, ideal: 65)
         .customizationID("method")
+    }
+
+    private func indentLevel(for item: ArchiveItem) -> Int {
+        let prefix = model.selectedFolderPath.isEmpty ? "" : model.selectedFolderPath + "/"
+        let relative = item.path.hasPrefix(prefix)
+            ? String(item.path.dropFirst(prefix.count))
+            : item.path
+        return max(0, relative.split(separator: "/").count - 1)
+    }
+
+    private func dragProvider(for item: ArchiveItem) -> NSItemProvider {
+        guard let archiveURL = model.archiveURL else { return NSItemProvider() }
+        let provider = NSItemProvider()
+        provider.suggestedName = item.name
+
+        let identifier: String
+        if item.isDirectory {
+            identifier = UTType.folder.identifier
+        } else {
+            let ext = (item.name as NSString).pathExtension
+            identifier = UTType(filenameExtension: ext)?.identifier ?? UTType.data.identifier
+        }
+
+        let password = model.password.isEmpty ? nil : model.password
+        let encoding = model.compressionFilenameEncoding
+        let selectedPaths: Set<String> = item.isDirectory
+            ? Set(model.items
+                .filter { $0.path == item.path || $0.path.hasPrefix(item.path + "/") }
+                .map(\.path))
+            : [item.path]
+        provider.registerFileRepresentation(
+            forTypeIdentifier: identifier,
+            fileOptions: [],
+            visibility: .all
+        ) { completion in
+            Task {
+                do {
+                    let url = try await ArchiveEntryExporter.export(
+                        archiveURL: archiveURL,
+                        entryPath: item.path,
+                        name: item.name,
+                        selectedPaths: selectedPaths,
+                        password: password,
+                        filenameEncoding: encoding
+                    )
+                    completion(url, false, nil)
+                } catch {
+                    completion(nil, false, error)
+                }
+            }
+            return nil
+        }
+        return provider
     }
 
     private func restoreColumnCustomization() {
@@ -670,6 +764,13 @@ private struct ExtractionOptionsView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.bar)
+        .onChange(of: model.extractionPolicy) { _, newPolicy in
+            // An automatic rule should take effect even if a destination was
+            // chosen earlier in the session.
+            if newPolicy != .custom {
+                model.destinationIsUserSelected = false
+            }
+        }
     }
 
     private var optionsPopover: some View {

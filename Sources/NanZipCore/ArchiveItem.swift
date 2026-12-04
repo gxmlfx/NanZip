@@ -23,7 +23,7 @@ public struct ArchiveItem: Identifiable, Hashable, Codable, Sendable {
         method: String = ""
     ) {
         self.id = id
-        self.path = path
+        self.path = ArchivePathNormalizer.normalize(path)
         self.size = size
         self.compressedSize = compressedSize
         self.modifiedAt = modifiedAt
@@ -79,8 +79,20 @@ public struct ExtractionSummary: Sendable {
     }
 }
 
-public enum ArchiveOverwritePolicy: String, CaseIterable, Codable, Sendable {
-    case keepBoth
+public enum ArchivePathNormalizer {
+    public static func normalize(_ path: String) -> String {
+        var value = path.replacingOccurrences(of: "\\", with: "/")
+        while value.hasSuffix("/") {
+            value.removeLast()
+        }
+        while value.hasPrefix("./") {
+            value.removeFirst(2)
+        }
+        return value
+    }
+}
+
+public enum ArchiveOverwritePolicy: String, CaseIterable, Codable, Sendable {    case keepBoth
     case overwrite
     case skip
     case newerOnly

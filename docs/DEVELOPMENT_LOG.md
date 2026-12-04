@@ -285,4 +285,69 @@ Verification:
 - Signed release app bundle rebuilt and launched; no crash reports or runtime error logs.
 - Visual inspection remains unavailable because screen capture permission is not granted in this session.
 
+## 2026-12-04 — Extraction diagnosis, tree browsing and drag-out
 
+Reported issues:
+
+- Smart Extract from the Finder menu only opened the window; no extraction output appeared.
+- Extracting inside the app produced nothing visible in the archive's `data` folder.
+
+Findings:
+
+- `GNN_REQUIRED_RAW_20261204_145556.zip` stores 155 files under a single root directory, `800nm_0.03/`. Smart Extract therefore writes `data/800nm_0.03/...` into the archive's parent, not a folder named after the ZIP.
+- Extraction was running and succeeding. The default keep-both overwrite policy made every repeat extraction add another numbered copy, so the folder had grown to eight copies and looked unchanged.
+- The sandbox access probe used `FileManager.isReadableFile`, which can report true while an actual open is denied. Handoffs now probe a real read, so the folder-authorization prompt appears when access is genuinely missing.
+
+Changes:
+
+- In-app extractions respect the "reveal after extraction" preference; background quick extractions never open a Finder window. The status bar names the destination folder.
+- The default overwrite policy is now Ask instead of Keep Both, preventing silent duplicate copies on repeated extraction.
+- The destination panel starts one level above the proposed folder so the folder itself can be selected, and chosen folders are stored as app-scoped security bookmarks.
+- The archive list supports Finder-style disclosure: folder rows have chevrons and indent their expanded descendants, while double-click still enters the folder. Sorting applies within each level.
+- Archive files and folders can be dragged out to Finder. A lazy file representation extracts the entry (or the selected folder subtree) to a temporary directory only when the drop requests it, then hands Finder the resulting file URL.
+- `swift build` and the signed bundle build pass. Smart extraction was re-verified with a fixture (files appear under the expected parent) and with the reported ZIP (155 files extracted into `data/800nm_0.03`). Drag-out and disclosure rows could not be exercised without screen/accessibility permission.
+
+## 2026-12-04 — Keka-style background progress
+
+- Added a floating `NSPanel` progress HUD for Finder/Services extractions: archive name, determinate progress bar, percentage, current entry and Cancel. It uses standard AppKit/SwiftUI controls and does not activate the app when shown.
+- Finder actions now open `nanzip://` with `activates = false`, so the app is not brought forward. When the app was launched only for the quick action, the main window is ordered out and made fully transparent, the Dock icon is hidden (accessory policy), and the process exits as soon as extraction finishes.
+- Background extractions never reveal output in Finder. Failures show a native alert before the process exits, instead of a silently hidden main-window error.
+- Verified with 250–350 MB archives: only the 420×166 progress panel is visible (main window alpha 0), output completes, and the process exits. Sampled with CoreGraphics window listing; no visual inspection was possible.
+
+
+
+Reported issues:
+
+- Subfolders were not visible or not reachable after opening some archives.
+- Extraction could fail with insufficient permission.
+
+Implemented:
+
+- An explicitly chosen destination is now always honored; the Smart/Here policy only decides automatic placement when the user has not picked a folder. Previously the Smart policy silently replaced the chosen folder with the archive's parent directory, which the sandbox may not allow writing to.
+- Added a write probe for the resolved destination. If the automatic location is not writable, NanZip now asks for a destination folder so macOS grants temporary write access.
+- Retained security-scoped access for archives, destinations and inputs chosen through open/save panels or drag and drop.
+- Synthesized missing directory rows for archives that do not store directory entries, so the table shows the same folder tree as the sidebar.
+- Enabled Finder-style double-click on archive rows: folders open, files preview and nested archives open in NanZip.
+- XPC staging directories are now removed when staging fails instead of being leaked under `/Users/Shared/NanZip/XPCStaging`.
+
+Follow-up root causes found on retry:
+
+- The Finder Sync menu handed files to the app through a `nanzip://` URL containing only paths, so the sandbox never granted access to the selection. Staging then failed with “no permission to access archive”.
+- ZIP directory entries decoded from the central directory keep a trailing slash (`sub/`), so entering the folder set a path that no child matched and the table looked empty.
+- Using `WindowGroup` allowed LaunchServices state restoration plus a new window per open request, which looked like two running instances.
+
+Additional fixes:
+
+- Root cause of the remaining Finder failure: a sandboxed Finder Sync extension has no read access to items selected in the Finder. LaunchServices refused the open with `permErr` (-54) because the calling extension lacked sandbox access; `com.apple.security.files.user-selected.read-write` only covers items chosen through open/save panels.
+- Finder Sync now only sends a `nanzip://<action>?paths=<base64url>` URL; it never reads the selection, so the extension stays sandboxed.
+- The main app checks whether it can read the handed-off paths. If not, it presents a folder authorization panel, persists a security-scoped bookmark (`com.apple.security.files.bookmarks.app-scope`), and retries the requested action. Later Finder actions inside that folder need no prompt, and Smart Extract can write next to the archive.
+- Removed the `PendingHandoff` marker file and the LaunchServices open-with-app handoff.
+- Added `ArchivePathNormalizer` and normalised item paths in the model and listing/mapping layers, so directory rows, parent paths and navigation agree.
+- Replaced `WindowGroup` with a single `Window` scene and removed the duplicate `openFiles` handler; SwiftUI's `onOpenURL` now owns file handoff.
+- Verified with a simulated Finder handoff: the project fixture ZIP listed successfully, the marker was consumed, exactly one window and one process remained, and a multi-item compress handoff was accepted.
+
+Verification:
+
+- `swift build`: passing.
+- `--self-test` extraction passed for the bundled ZIP fixture and for a ZIP created without directory entries.
+- Signed app bundle rebuilt; visual verification remains blocked by the missing screen-capture permission.

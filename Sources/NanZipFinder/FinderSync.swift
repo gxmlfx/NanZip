@@ -47,23 +47,23 @@ final class FinderSync: FIFinderSync {
     }
 
     @objc private func compressSelection(_ sender: Any?) {
-        openMainApp(host: "compress", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
+        openMainApp(action: "compress", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
     }
 
     @objc private func extractSelection(_ sender: Any?) {
-        openMainApp(host: "extract", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
+        openMainApp(action: "extract", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
     }
 
     @objc private func smartExtractSelection(_ sender: Any?) {
-        openMainApp(host: "smart-extract", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
+        openMainApp(action: "smart-extract", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
     }
 
     @objc private func extractHereSelection(_ sender: Any?) {
-        openMainApp(host: "extract-here", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
+        openMainApp(action: "extract-here", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
     }
 
     @objc private func extractChooseSelection(_ sender: Any?) {
-        openMainApp(host: "extract-choose", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
+        openMainApp(action: "extract-choose", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
     }
 
     private func menuItem(title: String, action: Selector) -> NSMenuItem {
@@ -72,21 +72,26 @@ final class FinderSync: FIFinderSync {
         return item
     }
 
-    private func openMainApp(host: String, urls: [URL]) {
+    private func openMainApp(action: String, urls: [URL]) {
         guard !urls.isEmpty else { return }
+
+        // A sandboxed Finder extension cannot read items selected in the Finder,
+        // so hand the paths to the app and let it request folder access itself.
         let payload = urls.map(\.path).joined(separator: "\n")
-        let encoded = Data(payload.utf8)
-            .base64EncodedString()
+        guard let data = payload.data(using: .utf8) else { return }
+        let encoded = data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
 
         var components = URLComponents()
         components.scheme = "nanzip"
-        components.host = host
+        components.host = action
         components.queryItems = [URLQueryItem(name: "paths", value: encoded)]
-        if let url = components.url {
-            NSWorkspace.shared.open(url)
-        }
+        guard let url = components.url else { return }
+
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        NSWorkspace.shared.open(url, configuration: configuration)
     }
 }

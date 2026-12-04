@@ -70,8 +70,10 @@ enum CompressionVolumeChoice: Int64, CaseIterable, Identifiable {
 
 enum NanZipQuickAction: String {
     case compress
-    case extractHere
-    case extractChoose
+    case extract
+    case extractSmart = "smart-extract"
+    case extractHere = "extract-here"
+    case extractChoose = "extract-choose"
 }
 
 struct NanZipQuickActionPayload {

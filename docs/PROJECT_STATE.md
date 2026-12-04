@@ -38,6 +38,10 @@ Minimum deployment target: macOS 14
 - Bandizip-style Settings window with General, File Association, Finder Menu, Extraction, Compression, View/Edit, Advanced, Password Manager and About sections.
 - UserDefaults-backed preferences that drive extraction, compression, confirmation, preview and window behavior.
 - Up-navigation, richer entry context menu and sortable archive table columns.
+- Finder-style disclosure rows for expanding subfolders inline, with indentation and per-level sorting.
+- Drag archive entries (files or whole folder subtrees) out to Finder; extraction happens lazily on drop.
+- Keka-style floating progress panel for Finder/Services extraction, with cancel, percentage and current entry.
+- Background extraction from the Finder menu never activates the app, shows no main window and opens no Finder window; the process exits when the operation finishes.
 - Persistent native column width/order/visibility customization.
 - Archive browsing, folder navigation, filtering, preview and nested browsing.
 - Add, replace, delete and test archive entries.
@@ -75,6 +79,9 @@ Minimum deployment target: macOS 14
 - Batch extraction of two archives through the GUI/XPC path: passing.
 - GUI visual checks for archive table, persistent column hiding, document preview, nested ZIP browsing, batch workspace and compression settings: passing.
 - 2026-12-03 UI polish: debug and release builds pass; signed app bundle builds and launches. Settings window and toolbar changes were not visually inspected because screen capture permission was unavailable in that session.
+- 2026-12-04: extraction destination handling was fixed to honor the user-selected folder and to request a writable folder when the sandbox denies an automatic location; missing directory rows and double-click navigation were added. Core self-tests pass for ZIP fixtures with and without stored directory entries.
+- 2026-12-04 follow-up: archive paths are normalised so folders navigate correctly, and the app uses a single `Window` scene to avoid duplicate windows. The sandboxed Finder extension hands off only paths through `nanzip://`; when the app lacks read access it asks once for the containing folder, stores an app-scoped security bookmark, and then runs the requested action. This is required because a sandboxed Finder Sync extension cannot read Finder-selected files (LaunchServices returns `permErr` -54).
+- 2026-12-04 extraction verification: the reported ZIP contains 155 files under `800nm_0.03/`; Smart Extract writes that folder into `data/`, and a full extraction was confirmed. Quick extractions now reveal the destination and name it in the status bar. The default conflict policy is Ask, avoiding silent duplicates from repeated extractions.
 - `swift test` was not run on 2026-12-03 because the machine currently has command-line tools only and lacks `XCTest`.
 - RAR fixture test: pending.
 - CP932 fixture test: pending.
@@ -83,7 +90,7 @@ Minimum deployment target: macOS 14
 
 ## Security note
 
-The main app, XPC service, Quick Look extension and archive helper all run under App Sandbox. The main app holds the user-selected security scope, copies inputs into a private `/Users/Shared/NanZip/XPCStaging` staging area, and XPC only accepts paths under that staging root. XPC validates the connecting client with an identifier and same-Team-ID code-signing requirement. The 7zz child is signed with `com.apple.security.inherit` only.
+The main app, XPC service, Finder Sync extension, Quick Look extension and archive helper all run under App Sandbox. The main app holds the user-selected security scope, copies inputs into a private `/Users/Shared/NanZip/XPCStaging` staging area, and XPC only accepts paths under that staging root. The Finder extension never reads selection files; it passes paths to the app, which requests folder access once through an open panel and persists an app-scoped bookmark for later Finder actions. XPC validates the connecting client with an identifier and same-Team-ID code-signing requirement. The 7zz child is signed with `com.apple.security.inherit` only.
 
 The shared staging path is protected by a narrow temporary filesystem exception and is suitable for Developer ID distribution, not a Mac App Store submission. See `docs/RELEASE.md`.
 

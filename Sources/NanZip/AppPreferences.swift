@@ -94,7 +94,7 @@ final class AppPreferences: ObservableObject {
         defaultExtractionPolicy = defaults.string(forKey: Key.defaultExtractionPolicy)
             .flatMap(ExtractionDestinationPolicy.init(rawValue:)) ?? .smart
         defaultOverwritePolicy = defaults.string(forKey: Key.defaultOverwritePolicy)
-            .flatMap(ArchiveOverwritePolicy.init(rawValue:)) ?? .keepBoth
+            .flatMap(ArchiveOverwritePolicy.init(rawValue:)) ?? .ask
         defaultFilenameEncoding = defaults.string(forKey: Key.defaultFilenameEncoding)
             .flatMap(ArchiveFilenameEncoding.init(rawValue:)) ?? .automatic
         rememberExtractedPasswords = defaults.object(forKey: Key.rememberExtractedPasswords) as? Bool ?? false
@@ -122,7 +122,7 @@ final class AppPreferences: ObservableObject {
         autoPreviewSelection = true
 
         defaultExtractionPolicy = .smart
-        defaultOverwritePolicy = .keepBoth
+        defaultOverwritePolicy = .ask
         defaultFilenameEncoding = .automatic
         rememberExtractedPasswords = false
         revealAfterExtraction = false

@@ -347,7 +347,7 @@ public enum ArchiveService {
             let packedSize = Int64(fields["Packed Size"] ?? "") ?? 0
             items.append(
                 ArchiveItem(
-                    path: path.replacingOccurrences(of: "\\", with: "/"),
+                    path: ArchivePathNormalizer.normalize(path),
                     size: max(0, size),
                     compressedSize: max(0, packedSize),
                     modifiedAt: parseDate(fields["Modified"]),

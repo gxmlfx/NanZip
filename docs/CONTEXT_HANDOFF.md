@@ -1,6 +1,6 @@
 # Context Handoff
 
-Updated: 2026-12-03 (Asia/Shanghai)
+Updated: 2026-12-04 (Asia/Shanghai)
 
 ## Current release
 
@@ -38,6 +38,9 @@ Updated: 2026-12-03 (Asia/Shanghai)
 - Archive table supports click-to-sort columns; toolbar has refresh, sidebar and preview toggles.
 - 2026-12-03: main window rebuilt around native macOS patterns: `NavigationSplitView` sidebar, window toolbar, toolbar search, right-side preview inspector, `ContentUnavailableView` landing screen and `GroupBox` settings.
 - 2026-12-03: `swift build` and the signed app bundle build pass; the app launches. Live Settings UI was not visually inspected because screen capture permission is unavailable on this machine.
+- 2026-12-04: folder navigation, extraction destination permissions, duplicate windows and Finder handoff were fixed. The sandboxed Finder extension sends a `nanzip://` action URL with paths; the main app asks once for folder access and remembers it with an app-scoped security bookmark (`com.apple.security.files.bookmarks.app-scope`).
+- 2026-12-04: archive rows support inline folder disclosure, entries can be dragged out to Finder (lazy extraction on drop), quick extractions reveal the output folder, and the default conflict policy is Ask.
+- 2026-12-04: Finder/Services extraction now runs in the background with a floating Keka-style progress panel (progress, percentage, current file, Cancel). It does not activate the app, hides the main window, opens no Finder window, and exits on completion; failures show an alert.
 
 ## Known caveats
 
@@ -54,6 +57,7 @@ Updated: 2026-12-03 (Asia/Shanghai)
 - Quick Look helper staging is implemented, but Quick Look was not fully revalidated through `qlmanage` in this session.
 - Actual Developer ID notarization is blocked on missing Developer ID certificate and `nanzip-notary` keychain profile; the release script and runbook are ready.
 - Finder extension registration and macOS Services cache may need refresh after reinstall.
+- A sandboxed Finder Sync extension cannot read Finder-selected files, so the first Finder action on a folder shows a folder authorization panel in the main app. The grant persists as a bookmark; deleting the app container or its defaults removes it.
 
 ## Commands
 

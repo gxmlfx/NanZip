@@ -55,7 +55,7 @@ Minimum deployment target: macOS 14
 - Keychain-backed archive password manager.
 - Batch compression/extraction queue with per-item status.
 - ZIP local-header salvage to a new archive copy.
-- Finder Sync menu, Finder Quick Actions and ZIP default-app setting.
+- Finder Sync menu, Finder Quick Actions, archive integrity test and ZIP default-app setting.
 - Main-app and XPC App Sandbox; XPC client identity validation by identifier and Team ID.
 - Private shared staging handoff for user-selected file access.
 - XPC streaming progress through a dedicated progress interface.

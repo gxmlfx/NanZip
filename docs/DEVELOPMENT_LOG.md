@@ -311,7 +311,8 @@ Changes:
 
 - Registered engine-backed archive types beyond the original list: DMG, WIM, MSI, XAR, PKG, RPM, DEB, LZH, ARJ and Z. They now appear in the Open panel, Finder Sync archive actions, document types, and the app's supported-extension set.
 - Quick Look now also advertises BZIP2, XZ and Zstandard archives.
-- Format support still depends on the bundled 7-Zip engine; this is registration coverage, not a new engine claim. DMG/ISO are read-only.
+- Finder Sync now offers "测试归档"; it opens the archive in NanZip and runs the existing integrity test through the normal status and alert flow.
+- Added a store-only ("仅打包") compression level (`mx=0`) alongside fast, balanced and maximum.
 
 
 

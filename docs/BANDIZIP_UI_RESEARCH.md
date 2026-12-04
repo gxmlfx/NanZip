@@ -58,12 +58,15 @@ Important: this research uses **official web screenshots only**. The locally ins
 
 ## NanZip adaptation
 
-NanZip now follows the same information hierarchy without copying Bandizip artwork or exact layout:
+NanZip keeps Bandizip's information hierarchy but now follows Apple's macOS design language rather than imitating Bandizip chrome:
 
-- Two-action landing screen.
-- Icon command bar for Open, Extract, New, Add, Replace, Delete and Test.
-- Left archive tree and central multi-column file table.
-- Bottom selection/original/packed/archive statistics.
-- Dedicated New Archive page with an input table and labeled settings grid.
-- Liquid Glass surfaces on macOS 26/27 and material fallback on macOS 14–25.
+- `NavigationSplitView` source list: workspace modes plus the archive folder tree.
+- Standard window toolbar: open/add, archive actions menu, refresh, inspector toggle and a prominent primary action.
+- Toolbar search field (`.searchable`) instead of a custom inline search box.
+- Native right-hand inspector for archive-entry preview.
+- Sortable multi-column table with persistent column customization.
+- Slim bottom bar for the extraction destination and a popover for secondary extraction options.
+- Native `ContentUnavailableView` landing screen with Open and New actions.
+- Compression and batch settings use `GroupBox`; the primary action lives in the toolbar.
+- Liquid Glass remains only on the drag-and-drop overlay; other surfaces use system materials.
 - Finder actions remain grouped under a single `NanZip` submenu.

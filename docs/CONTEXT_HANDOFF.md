@@ -36,6 +36,7 @@ Updated: 2026-12-03 (Asia/Shanghai)
 - Settings window now has Bandizip-style sidebar sections and a UserDefaults-backed `AppPreferences` store.
 - Preferences drive default extraction/compression settings, delete confirmation, auto-preview, panel visibility, auto-test, source trashing and window behavior.
 - Archive table supports click-to-sort columns; toolbar has refresh, sidebar and preview toggles.
+- 2026-12-03: main window rebuilt around native macOS patterns: `NavigationSplitView` sidebar, window toolbar, toolbar search, right-side preview inspector, `ContentUnavailableView` landing screen and `GroupBox` settings.
 - 2026-12-03: `swift build` and the signed app bundle build pass; the app launches. Live Settings UI was not visually inspected because screen capture permission is unavailable on this machine.
 
 ## Known caveats

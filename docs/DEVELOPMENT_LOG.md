@@ -260,3 +260,29 @@ Verification:
 - `swift test` could not run in this environment: command-line tools only, so `XCTest` is unavailable.
 - No visual inspection was possible: screen capture permission is not available in this session.
 
+## 2026-12-03 — Native macOS main-window redesign
+
+User requirements:
+
+- The previous pass did not visibly change the main window.
+- Improve the main UI following Apple's macOS design guidance.
+
+Implemented:
+
+- Replaced the custom header, glass cards and icon command bar with a native `NavigationSplitView`.
+- Sidebar now combines workspace modes with the archive folder tree as a source list.
+- Moved open/add, archive actions, refresh, preview-inspector toggle and the primary action into the window toolbar.
+- Replaced the inline search field with toolbar `.searchable`.
+- Converted the preview pane into a native right-hand `.inspector`.
+- Rebuilt the landing screen with `ContentUnavailableView` and standard Open/New buttons.
+- Extraction destination stays in a slim bottom bar; password, encoding and conflict rules moved into a popover.
+- Compression inputs/settings and the batch queue now use `GroupBox`; primary Start actions live in the toolbar.
+- Loading and empty table states use `ContentUnavailableView`; removed ad-hoc card backgrounds.
+
+Verification:
+
+- `swift build`: passing.
+- Signed release app bundle rebuilt and launched; no crash reports or runtime error logs.
+- Visual inspection remains unavailable because screen capture permission is not granted in this session.
+
+

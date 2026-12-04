@@ -32,11 +32,12 @@ Minimum deployment target: macOS 14
 
 ## Implemented features
 
-- Bandizip-style command bar, archive tree, multi-column table and bottom statistics.
+- Native `NavigationSplitView` main window: workspace modes and archive folder tree in the sidebar, sortable archive table in the detail column, preview inspector on the right.
+- Standard window toolbar with open/add, archive actions, refresh, inspector toggle and a prominent primary action.
+- Toolbar search, native `ContentUnavailableView` landing screen and `GroupBox`-based compression/batch settings.
 - Bandizip-style Settings window with General, File Association, Finder Menu, Extraction, Compression, View/Edit, Advanced, Password Manager and About sections.
 - UserDefaults-backed preferences that drive extraction, compression, confirmation, preview and window behavior.
-- Sortable archive table columns with persistent width/order/visibility customization.
-- Toolbar refresh, sidebar and preview-panel toggles; up-navigation and richer entry context menu.
+- Up-navigation, richer entry context menu and sortable archive table columns.
 - Persistent native column width/order/visibility customization.
 - Archive browsing, folder navigation, filtering, preview and nested browsing.
 - Add, replace, delete and test archive entries.

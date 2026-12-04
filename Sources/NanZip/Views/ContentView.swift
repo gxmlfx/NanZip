@@ -1,5 +1,5 @@
-import NanZipCore
 import AppKit
+import NanZipCore
 import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -9,43 +9,26 @@ struct ContentView: View {
     @ObservedObject private var preferences = AppPreferences.shared
 
     var body: some View {
-        VStack(spacing: 0) {
-            WorkspaceHeaderView(model: model)
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-
-            Group {
-                switch model.mode {
-                case .extract:
-                    if model.archiveURL == nil {
-                        EmptyDropView(model: model, mode: .extract)
-                    } else {
-                        ArchiveWorkspaceView(model: model)
-                    }
-                case .compress:
-                    CompressionWorkspaceView(model: model)
-                case .batch:
-                    BatchWorkspaceView(model: model)
-                }
+        NavigationSplitView(columnVisibility: columnVisibility) {
+            WorkspaceSidebar(model: model)
+        } detail: {
+            VStack(spacing: 0) {
+                detailContent
+                StatusBarView(model: model)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            StatusBarView(model: model)
+            .navigationTitle(windowTitle)
+            .navigationSubtitle(windowSubtitle)
+            .toolbar { toolbarContent }
+            .inspector(isPresented: inspectorPresented) {
+                ArchivePreviewInspector(model: model)
+                    .inspectorColumnWidth(min: 280, ideal: 340, max: 460)
+            }
         }
-        .background {
-            LinearGradient(
-                colors: [
-                    Color(nsColor: .windowBackgroundColor),
-                    Color.accentColor.opacity(0.025)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
+        .background(Color(nsColor: .windowBackgroundColor))
         .overlay {
             if model.isDropTargeted {
                 DropOverlay(mode: model.mode)
-                    .padding(14)
+                    .padding(16)
                     .allowsHitTesting(false)
             }
         }
@@ -71,88 +54,204 @@ struct ContentView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                NanZipGlassButton {
-                    if model.mode == .extract {
-                        model.presentOpenPanel()
-                    } else if model.mode == .compress {
-                        model.presentCompressionInputPanel()
-                    } else {
-                        model.presentBatchInputPanel()
-                    }
-                } label: {
-                    Label(
-                        model.mode == .extract
-                            ? "打开压缩包"
-                            : (model.mode == .compress ? "添加文件" : "添加任务"),
-                        systemImage: model.mode == .extract ? "archivebox" : "plus"
-                    )
-                }
-            }
+    }
 
-            ToolbarItemGroup(placement: .automatic) {
-                if model.mode == .extract, model.archiveURL != nil {
-                    Button {
-                        model.refreshCurrentArchive()
-                    } label: {
-                        Label("刷新归档", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(model.isBusy)
+    // MARK: - Detail
 
-                    Button {
-                        preferences.showSidebar.toggle()
-                    } label: {
-                        Label(
-                            preferences.showSidebar ? "隐藏侧边栏" : "显示侧边栏",
-                            systemImage: "sidebar.left"
-                        )
-                    }
-
-                    Button {
-                        preferences.showPreviewPane.toggle()
-                        if !preferences.showPreviewPane {
-                            model.clearPreview()
-                        }
-                    } label: {
-                        Label(
-                            preferences.showPreviewPane ? "隐藏预览面板" : "显示预览面板",
-                            systemImage: "sidebar.right"
-                        )
-                    }
-                }
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                if model.isBusy {
-                    Button(role: .destructive) {
-                        model.cancelCurrentOperation()
-                    } label: {
-                        Label("取消", systemImage: "stop.circle")
-                    }
-                } else if model.mode == .extract {
-                    Button {
-                        model.extractAll()
-                    } label: {
-                        Label("解压全部", systemImage: "arrow.down.doc")
-                    }
-                    .disabled(!model.canExtract)
-                } else if model.mode == .compress {
-                    Button {
-                        model.startCompression()
-                    } label: {
-                        Label("开始压缩", systemImage: "archivebox")
-                    }
-                    .disabled(!model.canCompress)
+    @ViewBuilder
+    private var detailContent: some View {
+        switch model.mode {
+        case .extract:
+            Group {
+                if model.archiveURL == nil {
+                    EmptyDropView(model: model)
                 } else {
-                    Button {
-                        model.startBatch()
-                    } label: {
-                        Label("开始批量处理", systemImage: "play.fill")
-                    }
-                    .disabled(!model.canRunBatch)
+                    ArchiveWorkspaceView(model: model)
                 }
             }
+            .searchable(text: $model.searchText, placement: .toolbar, prompt: "搜索归档")
+        case .compress:
+            CompressionWorkspaceView(model: model)
+        case .batch:
+            BatchWorkspaceView(model: model)
+        }
+    }
+
+    private var windowTitle: String {
+        switch model.mode {
+        case .extract:
+            return model.archiveURL?.lastPathComponent ?? "NanZip"
+        case .compress:
+            return "新建压缩包"
+        case .batch:
+            return "批量任务"
+        }
+    }
+
+    private var windowSubtitle: String {
+        switch model.mode {
+        case .extract:
+            guard model.archiveURL != nil else {
+                return "原生 macOS 归档工作区"
+            }
+            let location = model.selectedFolderPath.isEmpty ? "根目录" : model.selectedFolderPath
+            return "\(location) · \(model.fileCount) 个文件"
+        case .compress:
+            return "\(model.compressionInputCount) 个项目 · \(Formatting.bytes(model.compressionTotalBytes))"
+        case .batch:
+            return "\(model.batchItems.count) 项任务"
+        }
+    }
+
+    private var columnVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { preferences.showSidebar ? .all : .detailOnly },
+            set: { preferences.showSidebar = ($0 != .detailOnly) }
+        )
+    }
+
+    private var inspectorPresented: Binding<Bool> {
+        Binding(
+            get: {
+                preferences.showPreviewPane
+                    && model.mode == .extract
+                    && model.archiveURL != nil
+            },
+            set: { newValue in
+                preferences.showPreviewPane = newValue
+                if !newValue {
+                    model.clearPreview()
+                }
+            }
+        )
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button {
+                switch model.mode {
+                case .extract:
+                    model.presentOpenPanel()
+                case .compress:
+                    model.presentCompressionInputPanel()
+                case .batch:
+                    model.presentBatchInputPanel()
+                }
+            } label: {
+                Label(leadingActionTitle, systemImage: leadingActionSymbol)
+            }
+            .help(leadingActionTitle)
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            if model.isBusy {
+                Button(role: .destructive) {
+                    model.cancelCurrentOperation()
+                } label: {
+                    Label("取消", systemImage: "stop.circle")
+                }
+                .help("取消当前操作")
+            } else {
+                switch model.mode {
+                case .extract:
+                    if model.archiveURL != nil {
+                        Button {
+                            model.refreshCurrentArchive()
+                        } label: {
+                            Label("刷新", systemImage: "arrow.clockwise")
+                        }
+                        .help("重新读取归档目录")
+
+                        Menu {
+                            ArchiveActionsMenuContent(model: model)
+                        } label: {
+                            Label("归档操作", systemImage: "ellipsis.circle")
+                        }
+                        .help("更多归档操作")
+
+                        Button {
+                            togglePreviewPane()
+                        } label: {
+                            Label(
+                                preferences.showPreviewPane ? "隐藏预览面板" : "显示预览面板",
+                                systemImage: "sidebar.right"
+                            )
+                        }
+                        .help(preferences.showPreviewPane ? "隐藏预览面板" : "显示预览面板")
+                    }
+                    primaryActionButton
+                case .compress, .batch:
+                    primaryActionButton
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var primaryActionButton: some View {
+        switch model.mode {
+        case .extract:
+            if model.archiveURL != nil {
+                Button(extractButtonTitle) {
+                    extractAction()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.selectedFileCount > 0 ? !model.canExtractSelected : !model.canExtract)
+                .help(extractButtonTitle)
+            }
+        case .compress:
+            Button("开始压缩") {
+                model.startCompression()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!model.canCompress)
+            .help("创建压缩包")
+        case .batch:
+            Button("开始批量处理") {
+                model.startBatch()
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(!model.canRunBatch)
+            .help("运行批量任务队列")
+        }
+    }
+
+    private var leadingActionTitle: String {
+        switch model.mode {
+        case .extract: return "打开压缩包"
+        case .compress: return "添加文件"
+        case .batch: return "添加任务"
+        }
+    }
+
+    private var leadingActionSymbol: String {
+        switch model.mode {
+        case .extract: return "archivebox"
+        case .compress, .batch: return "plus"
+        }
+    }
+
+    private var extractButtonTitle: String {
+        model.selectedFileCount > 0 ? model.selectionLabel : "解压全部"
+    }
+
+    private func extractAction() {
+        if model.selectedFileCount > 0 {
+            model.extractSelected()
+        } else {
+            model.extractAll()
+        }
+    }
+
+    private func togglePreviewPane() {
+        preferences.showPreviewPane.toggle()
+        if preferences.showPreviewPane {
+            model.updatePreviewForSelection()
+        } else {
+            model.clearPreview()
         }
     }
 
@@ -181,234 +280,89 @@ struct ContentView: View {
     }
 }
 
-private struct WorkspaceHeaderView: View {
-    @ObservedObject var model: AppModel
+// MARK: - Sidebar
 
-    var body: some View {
-        NanZipGlassContainer(spacing: 10) {
-            HStack(spacing: 12) {
-                Picker("工作模式", selection: Binding(
-                    get: { model.mode },
-                    set: { model.selectMode($0) }
-                )) {
-                    ForEach(WorkspaceMode.allCases) { mode in
-                        Label(mode.title, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 230)
-
-                Text(
-                    model.mode == .extract
-                        ? "归档浏览 · 智能解压 · 预览 · 修复"
-                        : (model.mode == .compress
-                            ? "新建压缩包 · 分卷 · AES 加密 · 多线程 7-Zip"
-                            : "批量压缩/解压 · 高级覆盖规则 · 独立 XPC 服务")
-                )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                Spacer()
-
-                if model.isBusy {
-                    ProgressView().controlSize(.small)
-                }
-
-                SettingsLink {
-                    Label("设置", systemImage: "gearshape")
-                        .labelStyle(.iconOnly)
-                }
-                .buttonStyle(.borderless)
-                .help("打开设置（⌘,）")
-
-                Text("7-Zip")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.secondary.opacity(0.09), in: Capsule())
-            }
-            .padding(8)
-            .nanZipGlassCard(cornerRadius: 16)
-        }
-    }
+private enum SidebarSelection: Hashable {
+    case mode(WorkspaceMode)
+    case folder(String)
 }
 
-private struct ArchiveWorkspaceView: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject private var preferences = AppPreferences.shared
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ArchiveActionBar(model: model)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-
-            HStack(spacing: 0) {
-                HSplitView {
-                    if preferences.showSidebar {
-                        ArchiveSidebarView(model: model)
-                            .frame(minWidth: 170, idealWidth: 205, maxWidth: 280)
-                            .transition(.move(edge: .leading).combined(with: .opacity))
-                    }
-
-                    VStack(spacing: 0) {
-                        ArchivePathBar(model: model)
-                        ArchiveTableView(model: model)
-                    }
-                    .frame(minWidth: 560)
-                }
-
-                if model.previewItem != nil, preferences.showPreviewPane {
-                    Divider()
-                    ArchivePreviewInspector(model: model)
-                        .frame(minWidth: 280, idealWidth: 330, maxWidth: 420)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-            }
-
-            ExtractionOptionsView(model: model)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
-        }
-        .padding(.top, 8)
-    }
-}
-
-private struct ArchiveActionBar: View {
+private struct WorkspaceSidebar: View {
     @ObservedObject var model: AppModel
 
-    var body: some View {
-        NanZipGlassContainer(spacing: 2) {
-            HStack(spacing: 2) {
-                BandizipActionButton(title: "打开", systemImage: "folder") {
-                    model.presentOpenPanel()
-                }
-                BandizipActionButton(title: "解压", systemImage: "arrow.down.doc") {
-                    if model.selectedFileCount > 0 { model.extractSelected() } else { model.extractAll() }
-                }
-                .disabled(!model.canExtract)
-                BandizipActionButton(title: "新建", systemImage: "doc.badge.plus") {
-                    model.selectMode(.compress)
-                }
-                Divider().frame(height: 38).padding(.horizontal, 5)
-                BandizipActionButton(title: "添加", systemImage: "plus.square.on.square") {
-                    model.presentAddFilesPanel()
-                }
-                .disabled(!model.canAddToArchive)
-                BandizipActionButton(title: "替换", systemImage: "arrow.triangle.2.circlepath") {
-                    model.presentReplaceFilePanel()
-                }
-                .disabled(!model.canReplaceSelected)
-                BandizipActionButton(title: "删除", systemImage: "trash") {
-                    model.deleteSelectedEntries()
-                }
-                .disabled(!model.canDeleteSelected)
-                Divider().frame(height: 38).padding(.horizontal, 5)
-                BandizipActionButton(title: "测试", systemImage: "checkmark.shield") {
-                    model.testCurrentArchive()
-                }
-                .disabled(!model.canTestArchive)
-
-                Menu {
-                    Button("智能解压") { model.extractSmart() }
-                        .disabled(!model.canExtract)
-                    Button("解压到当前目录") { model.extractHere() }
-                        .disabled(!model.canExtract)
-                    Button("解压到指定文件夹…") { model.extractToChosenFolder() }
-                        .disabled(!model.canExtract)
-                    Divider()
-                    Button("预览所选文件") {
-                        if let item = model.selectedItems.first { model.beginPreview(item) }
-                    }
-                    .disabled(!model.canPreviewSelected)
-                    Button("打开所选条目") { model.openSelectedItem() }
-                        .disabled(model.selectedItems.isEmpty)
-                    Button("浏览嵌套归档") { model.openNestedArchive() }
-                        .disabled(!model.canOpenNestedArchive)
-                    Divider()
-                    Button("修复 ZIP 副本…") { model.presentRepairPanel() }
-                        .disabled(model.archiveURL?.pathExtension.lowercased() != "zip" || model.isBusy)
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 21, weight: .medium))
-                            .frame(height: 24)
-                        Text("更多")
-                            .font(.caption)
-                    }
-                    .frame(width: 62, height: 54)
-                    .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .frame(width: 62, height: 54)
-
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .nanZipGlassCard(cornerRadius: 14)
-        }
-    }
-}
-
-private struct BandizipActionButton: View {
-    let title: String
-    let systemImage: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 21, weight: .medium))
-                    .frame(height: 24)
-                Text(title)
-                    .font(.caption)
-            }
-            .frame(width: 62, height: 54)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.primary)
-    }
-}
-
-private struct ArchiveSidebarView: View {
-    @ObservedObject var model: AppModel
-
-    private var nodes: [ArchiveFolderNode] {
+    private var folderNodes: [ArchiveFolderNode] {
         ArchiveFolderNode.makeTree(from: model.items)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("归档")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-
-            List(selection: Binding(
-                get: { model.selectedFolderPath },
-                set: {
-                    model.selectedFolderPath = $0 ?? ""
+    private var selection: Binding<SidebarSelection?> {
+        Binding(
+            get: {
+                if model.mode == .extract, model.archiveURL != nil {
+                    return .folder(model.selectedFolderPath)
+                }
+                return .mode(model.mode)
+            },
+            set: { newValue in
+                guard let newValue else { return }
+                switch newValue {
+                case .mode(let mode):
+                    model.selectMode(mode)
+                case .folder(let path):
+                    model.selectedFolderPath = path
                     model.selectedIDs = []
                 }
-            )) {
-                Label(model.archiveURL?.lastPathComponent ?? "压缩包", systemImage: "archivebox.fill")
-                    .tag("")
-                OutlineGroup(nodes, children: \.children) { node in
-                    Label(node.name, systemImage: "folder.fill")
-                        .tag(node.path)
+            }
+        )
+    }
+
+    var body: some View {
+        List(selection: selection) {
+            Section("工作区") {
+                ForEach(WorkspaceMode.allCases) { mode in
+                    Label(mode.title, systemImage: mode.symbol)
+                        .tag(SidebarSelection.mode(mode))
                 }
             }
-            .listStyle(.sidebar)
+
+            if model.mode == .extract {
+                Section("归档") {
+                    if model.archiveURL == nil {
+                        Text("拖入或打开一个压缩包")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Label(
+                            model.archiveURL?.lastPathComponent ?? "归档",
+                            systemImage: "archivebox.fill"
+                        )
+                        .tag(SidebarSelection.folder(""))
+
+                        OutlineGroup(folderNodes, children: \.children) { node in
+                            Label(node.name, systemImage: "folder")
+                                .tag(SidebarSelection.folder(node.path))
+                        }
+                    }
+                }
+            }
         }
-        .background(.regularMaterial.opacity(0.55))
+        .listStyle(.sidebar)
+        .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 300)
+    }
+}
+
+// MARK: - Archive workspace
+
+private struct ArchiveWorkspaceView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ArchivePathBar(model: model)
+            Divider()
+            ArchiveTableView(model: model)
+            Divider()
+            ExtractionOptionsView(model: model)
+        }
     }
 }
 
@@ -426,31 +380,32 @@ private struct ArchivePathBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if model.canNavigateBack || !model.selectedFolderPath.isEmpty {
                 Button {
                     model.navigateUp()
                 } label: {
-                    Label("上一级", systemImage: "chevron.up")
+                    Image(systemName: "chevron.up")
                 }
                 .buttonStyle(.borderless)
                 .help("返回上一级文件夹")
             }
+
             Image(systemName: "folder")
                 .foregroundStyle(.secondary)
+
             Text(breadcrumb)
-                .font(.callout.weight(.medium))
+                .font(.callout)
                 .lineLimit(1)
                 .truncationMode(.middle)
+
             Spacer()
+
             if !model.searchText.isEmpty {
                 Text("\(model.filteredItems.count) 项匹配")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            TextField("搜索归档", text: $model.searchText)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
@@ -471,26 +426,21 @@ private struct ArchiveTableView: View {
     var body: some View {
         Group {
             if model.isLoading {
-                VStack(spacing: 12) {
+                ContentUnavailableView {
                     ProgressView().controlSize(.large)
-                    Text("正在读取归档目录…").foregroundStyle(.secondary)
+                } description: {
+                    Text("正在读取归档目录…")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.filteredItems.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: model.searchText.isEmpty ? "folder" : "magnifyingglass")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.secondary)
-                    Text(model.searchText.isEmpty ? "此文件夹为空" : "没有匹配的文件")
-                        .font(.headline)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ContentUnavailableView(
+                    model.searchText.isEmpty ? "此文件夹为空" : "没有匹配的文件",
+                    systemImage: model.searchText.isEmpty ? "folder" : "magnifyingglass"
+                )
             } else {
                 archiveTable
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background.opacity(0.76))
         .onChange(of: model.selectedIDs) { _, _ in
             model.updatePreviewForSelection()
         }
@@ -615,11 +565,178 @@ private struct ArchiveTableView: View {
         case "mp3", "wav", "flac", "aac": return "waveform"
         case "pdf": return "doc.richtext"
         case "txt", "md", "rtf": return "doc.text"
-        case "swift", "py", "js", "ts", "c", "h", "cpp": return "chevron.left.forwardslash.chevron.right"
+        case "swift", "py", "js", "ts", "c", "h", "cpp":
+            return "chevron.left.forwardslash.chevron.right"
         default: return "doc"
         }
     }
 }
+
+// MARK: - Archive actions menu
+
+private struct ArchiveActionsMenuContent: View {
+    @ObservedObject var model: AppModel
+
+    private var canRepair: Bool {
+        model.archiveURL?.pathExtension.lowercased() == "zip" && !model.isBusy
+    }
+
+    var body: some View {
+        Button("智能解压") { model.extractSmart() }
+            .disabled(!model.canExtract)
+        Button("解压到当前目录") { model.extractHere() }
+            .disabled(!model.canExtract)
+        Button("解压到指定文件夹…") { model.extractToChosenFolder() }
+            .disabled(!model.canExtract)
+
+        Divider()
+
+        Button("添加文件…") { model.presentAddFilesPanel() }
+            .disabled(!model.canAddToArchive)
+        Button("替换所选…") { model.presentReplaceFilePanel() }
+            .disabled(!model.canReplaceSelected)
+        Button("删除所选") { model.deleteSelectedEntries() }
+            .disabled(!model.canDeleteSelected)
+        Button("测试压缩包") { model.testCurrentArchive() }
+            .disabled(!model.canTestArchive)
+        Button("修复 ZIP 副本…") { model.presentRepairPanel() }
+            .disabled(!canRepair)
+
+        Divider()
+
+        Button("预览所选") {
+            if let item = model.selectedItems.first {
+                model.beginPreview(item)
+            }
+        }
+        .disabled(!model.canPreviewSelected)
+        Button("浏览嵌套归档") { model.openNestedArchive() }
+            .disabled(!model.canOpenNestedArchive)
+        Button("复制所选路径") { model.copySelectedPaths() }
+            .disabled(model.selectedItems.isEmpty)
+
+        if let archiveURL = model.archiveURL {
+            Divider()
+            Button("在 Finder 中显示归档") {
+                NSWorkspace.shared.activateFileViewerSelecting([archiveURL])
+            }
+        }
+    }
+}
+
+// MARK: - Extraction footer
+
+private struct ExtractionOptionsView: View {
+    @ObservedObject var model: AppModel
+    @State private var showsOptions = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if model.isExtracting {
+                ProgressStatusView(progress: model.progress, currentPath: model.currentPath)
+            }
+
+            HStack(spacing: 10) {
+                Image(systemName: "folder")
+                    .foregroundStyle(.secondary)
+                Text(model.destinationURL?.path ?? "未选择解压位置")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(model.destinationURL == nil ? .secondary : .primary)
+                Button("更改…") { model.presentDestinationPanel() }
+                    .controlSize(.small)
+                if model.destinationURL != nil {
+                    Button {
+                        model.revealDestination()
+                    } label: {
+                        Image(systemName: "arrow.up.forward.app")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("在 Finder 中显示解压位置")
+                }
+
+                Spacer()
+
+                Button {
+                    showsOptions.toggle()
+                } label: {
+                    Label("解压选项", systemImage: "slider.horizontal.3")
+                }
+                .popover(isPresented: $showsOptions, arrowEdge: .bottom) {
+                    optionsPopover
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var optionsPopover: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("解压选项")
+                .font(.headline)
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("解压规则")
+                    Picker("解压规则", selection: $model.extractionPolicy) {
+                        ForEach(ExtractionDestinationPolicy.allCases, id: \.self) { policy in
+                            Text(policy.title).tag(policy)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+                GridRow {
+                    Text("同名文件")
+                    Picker("同名文件", selection: $model.overwritePolicy) {
+                        ForEach(ArchiveOverwritePolicy.allCases, id: \.self) { policy in
+                            Text(policy.title).tag(policy)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 190)
+                }
+                GridRow {
+                    Text("文件名编码")
+                    Picker("文件名编码", selection: $model.compressionFilenameEncoding) {
+                        ForEach(ArchiveFilenameEncoding.allCases, id: \.self) { encoding in
+                            Text(encoding.title).tag(encoding)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 210)
+                }
+                GridRow {
+                    Text("密码")
+                    SecureField("可选密码", text: $model.password)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 190)
+                        .onSubmit { model.reloadWithPassword() }
+                }
+                GridRow {
+                    Text("")
+                    Toggle("记住密码", isOn: $model.rememberPassword)
+                        .toggleStyle(.checkbox)
+                }
+            }
+            .onChange(of: model.compressionFilenameEncoding) { _, _ in
+                model.reloadWithPassword()
+            }
+
+            HStack {
+                Spacer()
+                Button("完成") { showsOptions = false }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16)
+        .frame(width: 370)
+    }
+}
+
+// MARK: - Preview inspector
 
 private struct ArchivePreviewInspector: View {
     @ObservedObject var model: AppModel
@@ -629,7 +746,8 @@ private struct ArchivePreviewInspector: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("快速预览").font(.headline)
+                    Text("快速预览")
+                        .font(.headline)
                     Text(model.previewItem?.name ?? "")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -644,6 +762,7 @@ private struct ArchivePreviewInspector: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.previewURL == nil)
+                .help("在 Finder 中显示临时预览文件")
                 Button {
                     preferences.showPreviewPane = false
                     model.clearPreview()
@@ -693,7 +812,6 @@ private struct ArchivePreviewInspector: View {
                 )
             }
         }
-        .background(.regularMaterial.opacity(0.78))
     }
 }
 
@@ -709,108 +827,19 @@ private struct QuickLookPreviewView: NSViewRepresentable {
     }
 }
 
-private struct ExtractionOptionsView: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: "folder").foregroundStyle(.secondary)
-                Text(model.destinationURL?.path ?? "请选择解压位置")
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(model.destinationURL == nil ? .secondary : .primary)
-                Spacer()
-                Button("选择位置…") { model.presentDestinationPanel() }
-                if model.destinationURL != nil {
-                    Button { model.revealDestination() } label: {
-                        Image(systemName: "folder.badge.questionmark")
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-
-            HStack(spacing: 12) {
-                SecureField("密码（可选）", text: $model.password)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 180)
-                    .onSubmit { model.reloadWithPassword() }
-                Toggle("记住密码", isOn: $model.rememberPassword)
-                    .toggleStyle(.checkbox)
-                    .font(.caption)
-                Picker("解压规则", selection: $model.extractionPolicy) {
-                    ForEach(ExtractionDestinationPolicy.allCases, id: \.self) { policy in
-                        Text(policy.title).tag(policy)
-                    }
-                }
-                .pickerStyle(.menu)
-                .frame(width: 150)
-                Picker("文件名编码", selection: $model.compressionFilenameEncoding) {
-                    ForEach(ArchiveFilenameEncoding.allCases, id: \.self) {
-                        Text($0.title).tag($0)
-                    }
-                }
-                .pickerStyle(.menu)
-                .frame(width: 160)
-                .onChange(of: model.compressionFilenameEncoding) { _, _ in
-                    model.reloadWithPassword()
-                }
-                Picker("同名文件", selection: $model.overwritePolicy) {
-                    ForEach(ArchiveOverwritePolicy.allCases, id: \.self) { policy in
-                        Text(policy.title).tag(policy)
-                    }
-                }
-                .pickerStyle(.menu)
-                .frame(width: 160)
-                Spacer()
-                NanZipProminentButton {
-                    if model.selectedFileCount > 0 { model.extractSelected() } else { model.extractAll() }
-                } label: {
-                    Label(model.selectedFileCount > 0 ? model.selectionLabel : "解压全部", systemImage: "arrow.down.doc.fill")
-                }
-                .disabled(model.selectedFileCount > 0 ? !model.canExtractSelected : !model.canExtract)
-            }
-
-            if model.isExtracting {
-                ProgressStatusView(progress: model.progress, currentPath: model.currentPath)
-            }
-        }
-        .padding(12)
-        .nanZipGlassCard(cornerRadius: 14)
-    }
-}
+// MARK: - Compression
 
 private struct CompressionWorkspaceView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("新建压缩包").font(.title2.weight(.semibold))
-                    Text("添加文件后设置格式、压缩级别和密码")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text(model.compressionDestinationURL?.path ?? "未选择保存位置")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: 520, alignment: .trailing)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-
-            VStack(spacing: 10) {
+        ScrollView {
+            VStack(spacing: 14) {
                 CompressionInputsView(model: model)
                 CompressionOptionsView(model: model)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 12)
+            .padding(16)
         }
-        .padding(.top, 8)
     }
 }
 
@@ -818,62 +847,65 @@ private struct CompressionInputsView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("添加到压缩包").font(.headline)
-                Spacer()
-                Button("添加…") { model.presentCompressionInputPanel() }
-                Button("清空") {
-                    model.compressionInputs.removeAll()
-                    model.compressionDestinationURL = nil
-                    model.compressionStatusMessage = "选择文件或文件夹后开始压缩"
-                }
-                .disabled(model.compressionInputs.isEmpty)
-            }
-            .padding(10)
-            Divider()
-
-            if model.compressionInputs.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "plus.rectangle.on.folder")
-                        .font(.system(size: 34))
-                        .foregroundStyle(.blue)
-                    Text("拖入文件或文件夹").font(.headline)
-                    Text("文件夹会保留自身名称").font(.caption).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 150)
-            } else {
-                List {
-                    ForEach(model.compressionInputs, id: \.self) { url in
-                        HStack(spacing: 9) {
-                            Image(systemName: isDirectory(url) ? "folder.fill" : "doc.fill")
-                                .foregroundStyle(isDirectory(url) ? .blue : .secondary)
-                                .frame(width: 18)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(url.lastPathComponent).lineLimit(1)
-                                Text(url.deletingLastPathComponent().path)
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Button { model.removeCompressionInput(url) } label: {
-                                Image(systemName: "minus.circle.fill").foregroundStyle(.tertiary)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        .padding(.vertical, 2)
+        GroupBox("添加到压缩包") {
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button("添加…") { model.presentCompressionInputPanel() }
+                    Button("清空") {
+                        model.compressionInputs.removeAll()
+                        model.compressionDestinationURL = nil
+                        model.compressionStatusMessage = "选择文件或文件夹后开始压缩"
                     }
+                    .disabled(model.compressionInputs.isEmpty)
                 }
-                .frame(minHeight: 150)
-                .scrollContentBackground(.hidden)
+                .padding(.bottom, 8)
+
+                Divider()
+
+                if model.compressionInputs.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "plus.rectangle.on.folder")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.secondary)
+                        Text("拖入文件或文件夹")
+                            .font(.headline)
+                        Text("文件夹会保留自身名称")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 150)
+                } else {
+                    List {
+                        ForEach(model.compressionInputs, id: \.self) { url in
+                            HStack(spacing: 9) {
+                                Image(systemName: isDirectory(url) ? "folder.fill" : "doc.fill")
+                                    .foregroundStyle(isDirectory(url) ? .blue : .secondary)
+                                    .frame(width: 18)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(url.lastPathComponent).lineLimit(1)
+                                    Text(url.deletingLastPathComponent().path)
+                                        .font(.caption)
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Button {
+                                    model.removeCompressionInput(url)
+                                } label: {
+                                    Image(systemName: "minus.circle.fill")
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("移除")
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .listStyle(.inset)
+                    .frame(minHeight: 150)
+                }
             }
-        }
-        .background(.background.opacity(0.72))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(.separator.opacity(0.32), lineWidth: 1)
         }
     }
 
@@ -887,143 +919,136 @@ private struct CompressionOptionsView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        VStack(spacing: 10) {
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 9) {
-                GridRow {
-                    Text("文件名")
-                    HStack {
-                        Text(model.compressionDestinationURL?.path ?? "请选择保存位置")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Button("浏览…") { model.presentCompressionDestinationPanel() }
-                    }
-                }
-                GridRow {
-                    Text("压缩格式")
-                    Picker("压缩格式", selection: $model.compressionFormat) {
-                        ForEach(CompressionFormat.allCases, id: \.self) { format in
-                            Text(format.title).tag(format)
+        GroupBox("压缩设置") {
+            VStack(spacing: 12) {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                    GridRow {
+                        Text("文件名")
+                        HStack {
+                            Text(model.compressionDestinationURL?.path ?? "请选择保存位置")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("浏览…") { model.presentCompressionDestinationPanel() }
                         }
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 150)
-                    .onChange(of: model.compressionFormat) { _, _ in
-                        model.refreshCompressionDestinationForFormat()
-                    }
-                }
-                GridRow {
-                    Text("压缩级别")
-                    Picker("压缩级别", selection: $model.compressionLevel) {
-                        ForEach(CompressionLevel.allCases, id: \.self) { level in
-                            Text(level.title).tag(level)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 150)
-                }
-                GridRow {
-                    Text("密码")
-                    HStack {
-                        SecureField("可选密码", text: $model.compressionPassword)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 220)
-                            .disabled(!model.compressionFormatSupportsEncryption)
-                        if model.compressionFormatSupportsEncryption {
-                            Text("AES")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(.blue.opacity(0.1), in: Capsule())
-                        } else {
-                            Text("该格式不支持密码").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                GridRow {
-                    Text("分卷")
-                    HStack {
-                        Picker("分卷大小", selection: $model.compressionVolumeChoice) {
-                            ForEach(CompressionVolumeChoice.allCases) { choice in
-                                Text(choice.title).tag(choice)
+                    GridRow {
+                        Text("压缩格式")
+                        Picker("压缩格式", selection: $model.compressionFormat) {
+                            ForEach(CompressionFormat.allCases, id: \.self) { format in
+                                Text(format.title).tag(format)
                             }
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
                         .frame(width: 150)
-                        Text("生成 .001、.002… 分卷")
+                        .onChange(of: model.compressionFormat) { _, _ in
+                            model.refreshCompressionDestinationForFormat()
+                        }
+                    }
+                    GridRow {
+                        Text("压缩级别")
+                        Picker("压缩级别", selection: $model.compressionLevel) {
+                            ForEach(CompressionLevel.allCases, id: \.self) { level in
+                                Text(level.title).tag(level)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 150)
+                    }
+                    GridRow {
+                        Text("密码")
+                        HStack {
+                            SecureField("可选密码", text: $model.compressionPassword)
+                                .textFieldStyle(.roundedBorder)
+                                .frame(width: 220)
+                                .disabled(!model.compressionFormatSupportsEncryption)
+                            if model.compressionFormatSupportsEncryption {
+                                Text("AES")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(.blue.opacity(0.1), in: Capsule())
+                            } else {
+                                Text("该格式不支持密码")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    GridRow {
+                        Text("分卷")
+                        HStack {
+                            Picker("分卷大小", selection: $model.compressionVolumeChoice) {
+                                ForEach(CompressionVolumeChoice.allCases) { choice in
+                                    Text(choice.title).tag(choice)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .frame(width: 150)
+                            Text("生成 .001、.002… 分卷")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    GridRow {
+                        Text("文件名编码")
+                        Picker("文件名编码", selection: $model.compressionFilenameEncoding) {
+                            ForEach(ArchiveFilenameEncoding.allCases, id: \.self) { encoding in
+                                Text(encoding.title).tag(encoding)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 220)
+                    }
+                }
+
+                Divider()
+
+                HStack {
+                    if model.isCompressing {
+                        ProgressStatusView(progress: model.compressionProgress, currentPath: model.compressionCurrentPath)
+                    } else {
+                        Text(model.compressionStatusMessage)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    Button("取消") { model.selectMode(.extract) }
+                        .disabled(model.isCompressing)
                 }
-                GridRow {
-                    Text("文件名编码")
-                    Picker("文件名编码", selection: $model.compressionFilenameEncoding) {
-                        ForEach(ArchiveFilenameEncoding.allCases, id: \.self) { encoding in
-                            Text(encoding.title).tag(encoding)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(width: 220)
-                }
-                GridRow {
-                    Text("完整性")
-                    Label("创建后自动测试压缩包", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            HStack {
-                if model.isCompressing {
-                    ProgressStatusView(progress: model.compressionProgress, currentPath: model.compressionCurrentPath)
-                } else {
-                    Text(model.compressionStatusMessage)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("取消") { model.selectMode(.extract) }
-                    .disabled(model.isCompressing)
-                NanZipProminentButton {
-                    model.startCompression()
-                } label: {
-                    Label("开始", systemImage: "archivebox.fill")
-                }
-                .disabled(!model.canCompress)
             }
         }
-        .padding(12)
-        .nanZipGlassCard(cornerRadius: 14)
     }
 }
+
+// MARK: - Batch
 
 private struct BatchWorkspaceView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
         VStack(spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("批量任务").font(.title2.weight(.semibold))
-                    Text("按顺序调用独立 XPC 服务，单项失败不会中断队列")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+            HStack(spacing: 14) {
                 Picker("批量模式", selection: $model.batchMode) {
                     ForEach(BatchOperationMode.allCases) { mode in
                         Text(mode.rawValue).tag(mode)
                     }
                 }
                 .pickerStyle(.segmented)
+                .labelsHidden()
                 .frame(width: 240)
                 .onChange(of: model.batchMode) { _, _ in
                     model.clearBatchQueue()
                 }
+
+                Spacer()
+
+                Button("选择输出目录…") { model.presentBatchOutputPanel() }
             }
 
             HStack(spacing: 14) {
@@ -1035,7 +1060,6 @@ private struct BatchWorkspaceView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                Button("选择输出目录…") { model.presentBatchOutputPanel() }
 
                 if model.batchMode == .extract {
                     Picker("解压规则", selection: $model.extractionPolicy) {
@@ -1061,6 +1085,7 @@ private struct BatchWorkspaceView: View {
                     .pickerStyle(.menu)
                     .frame(width: 130)
                 }
+
                 Picker("同名文件", selection: $model.overwritePolicy) {
                     ForEach(ArchiveOverwritePolicy.allCases, id: \.self) {
                         Text($0.title).tag($0)
@@ -1068,65 +1093,62 @@ private struct BatchWorkspaceView: View {
                 }
                 .pickerStyle(.menu)
                 .frame(width: 170)
+
                 Spacer()
-                Button("添加任务…") { model.presentBatchInputPanel() }
             }
 
-            VStack(spacing: 0) {
-                HStack {
-                    Text("任务队列").font(.headline)
-                    Spacer()
-                    Text("\(model.batchItems.count) 项")
-                        .foregroundStyle(.secondary)
-                    Button("清空") { model.clearBatchQueue() }
-                        .disabled(model.batchItems.isEmpty || model.isBatchRunning)
-                }
-                .padding(10)
-                Divider()
-
-                if model.batchItems.isEmpty {
-                    ContentUnavailableView(
-                        model.batchMode == .extract ? "添加多个压缩包" : "添加多个文件或文件夹",
-                        systemImage: "square.stack.3d.up",
-                        description: Text("每个任务会生成独立结果，并逐项显示成功或失败原因。")
-                    )
-                    .frame(maxHeight: .infinity)
-                } else {
-                    List {
-                        ForEach(model.batchItems) { item in
-                            HStack(spacing: 10) {
-                                Image(systemName: item.state.symbol)
-                                    .foregroundStyle(color(for: item.state))
-                                    .frame(width: 18)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.url.lastPathComponent).lineLimit(1)
-                                    Text(item.state.title)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Button {
-                                    model.batchItems.removeAll { $0.id == item.id }
-                                } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .foregroundStyle(.tertiary)
-                                }
-                                .buttonStyle(.borderless)
-                                .disabled(model.isBatchRunning)
-                            }
-                            .padding(.vertical, 3)
-                        }
+            GroupBox("任务队列") {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("\(model.batchItems.count) 项")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("清空") { model.clearBatchQueue() }
+                            .disabled(model.batchItems.isEmpty || model.isBatchRunning)
                     }
-                    .listStyle(.inset)
+                    .padding(.bottom, 8)
+
+                    Divider()
+
+                    if model.batchItems.isEmpty {
+                        ContentUnavailableView(
+                            model.batchMode == .extract ? "添加多个压缩包" : "添加多个文件或文件夹",
+                            systemImage: "square.stack.3d.up",
+                            description: Text("每个任务会生成独立结果，并逐项显示成功或失败原因。")
+                        )
+                        .frame(maxHeight: .infinity)
+                    } else {
+                        List {
+                            ForEach(model.batchItems) { item in
+                                HStack(spacing: 10) {
+                                    Image(systemName: item.state.symbol)
+                                        .foregroundStyle(color(for: item.state))
+                                        .frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.url.lastPathComponent).lineLimit(1)
+                                        Text(item.state.title)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        model.batchItems.removeAll { $0.id == item.id }
+                                    } label: {
+                                        Image(systemName: "minus.circle.fill")
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(model.isBatchRunning)
+                                }
+                                .padding(.vertical, 3)
+                            }
+                        }
+                        .listStyle(.inset)
+                    }
                 }
             }
-            .background(.background.opacity(0.72))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(.separator.opacity(0.32), lineWidth: 1)
-            }
+            .frame(maxHeight: .infinity)
 
             HStack {
                 if model.isBatchRunning {
@@ -1141,16 +1163,9 @@ private struct BatchWorkspaceView: View {
                 if model.isBatchRunning {
                     Button("取消") { model.cancelCurrentOperation() }
                 }
-                NanZipProminentButton {
-                    model.startBatch()
-                } label: {
-                    Label("开始批量处理", systemImage: "play.fill")
-                }
-                .disabled(!model.canRunBatch)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(16)
     }
 
     private func color(for state: BatchItemState) -> Color {
@@ -1162,6 +1177,8 @@ private struct BatchWorkspaceView: View {
         }
     }
 }
+
+// MARK: - Shared views
 
 private struct ProgressStatusView: View {
     let progress: Double
@@ -1187,65 +1204,23 @@ private struct ProgressStatusView: View {
 
 private struct EmptyDropView: View {
     @ObservedObject var model: AppModel
-    let mode: WorkspaceMode
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            HStack(spacing: 18) {
-                EmptyActionTile(
-                    title: "打开压缩包",
-                    subtitle: "浏览、解压或编辑已有归档",
-                    systemImage: "archivebox.fill",
-                    color: .blue
-                ) {
-                    model.presentOpenPanel()
-                }
-                EmptyActionTile(
-                    title: "新建压缩包",
-                    subtitle: "ZIP、7Z、TAR，多线程压缩",
-                    systemImage: "doc.badge.plus",
-                    color: .orange
-                ) {
-                    model.selectMode(.compress)
-                }
-            }
-            Text("也可以把文件拖入窗口")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text("支持 ZIP、7Z、TAR.GZ、TAR.BZ2、TAR.XZ、RAR 及更多 7-Zip 可读格式")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-            Spacer()
-        }
-        .padding(30)
-    }
-}
-
-private struct EmptyActionTile: View {
-    let title: String
-    let subtitle: String
-    let systemImage: String
-    let color: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 42, weight: .medium))
-                    .foregroundStyle(color)
-                Text(title).font(.title3.weight(.semibold))
-                Text(subtitle)
+        ContentUnavailableView {
+            Label("NanZip", systemImage: "archivebox")
+        } description: {
+            VStack(spacing: 6) {
+                Text("打开压缩包以浏览和解压，或新建自己的归档。也可以直接把文件拖入窗口。")
+                Text("支持 ZIP、7Z、TAR.GZ、TAR.BZ2、TAR.XZ、RAR 等格式")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.tertiary)
             }
-            .frame(width: 230, height: 150)
-            .contentShape(Rectangle())
+        } actions: {
+            Button("打开压缩包…") { model.presentOpenPanel() }
+                .buttonStyle(.borderedProminent)
+            Button("新建压缩包") { model.selectMode(.compress) }
         }
-        .buttonStyle(.plain)
-        .nanZipGlassCard(cornerRadius: 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -1255,7 +1230,7 @@ private struct DropOverlay: View {
     private var accent: Color { mode == .extract ? .blue : .cyan }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Group {
             if #available(macOS 26.0, *) {
                 Color.clear
@@ -1329,10 +1304,12 @@ private struct StatusBarView: View {
         }
         .font(.caption)
         .padding(.horizontal, 14)
-        .padding(.vertical, 7)
+        .padding(.vertical, 6)
         .background(.bar)
     }
 }
+
+// MARK: - Folder tree
 
 private struct ArchiveFolderNode: Identifiable {
     let id: String

@@ -46,7 +46,9 @@ This checklist compares NanZip with publicly documented Bandizip capabilities. I
 
 ## Remaining archive-manager basics
 
-- [ ] Drag selected entries from an archive to Finder.
+- [x] Drag selected entries from an archive to Finder.
+- [x] Finder-style inline folder disclosure.
+- [x] Broader engine-backed format registration: DMG, WIM, MSI, XAR, PKG, RPM, DEB, LZH, ARJ, Z.
 - [ ] Copy archive entry paths and metadata.
 - [ ] Recent extraction destinations and recent archives.
 - [ ] Rename entries without extraction.

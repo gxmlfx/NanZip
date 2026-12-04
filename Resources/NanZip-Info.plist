@@ -28,6 +28,17 @@
 				<string>iso</string>
 				<string>cpio</string>
 				<string>001</string>
+				<string>dmg</string>
+				<string>wim</string>
+				<string>msi</string>
+				<string>xar</string>
+				<string>pkg</string>
+				<string>rpm</string>
+				<string>deb</string>
+				<string>lzh</string>
+				<string>arj</string>
+				<string>z</string>
+				<string>zipx</string>
 			</array>
 			<key>CFBundleTypeName</key>
 			<string>Archive</string>
@@ -46,6 +57,8 @@
 				<string>public.bzip2-archive</string>
 				<string>org.tukaani.xz-archive</string>
 				<string>org.zstd.zstd-compressed-data</string>
+				<string>public.iso-image</string>
+				<string>com.apple.disk-image</string>
 			</array>
 		</dict>
 	</array>

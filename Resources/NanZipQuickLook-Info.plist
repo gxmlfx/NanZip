@@ -36,6 +36,9 @@
 				<string>public.tar-archive</string>
 				<string>org.gnu.gnu-zip-archive</string>
 				<string>org.gnu.gnu-zip-tar-archive</string>
+				<string>public.bzip2-archive</string>
+				<string>org.tukaani.xz-archive</string>
+				<string>org.zstd.zstd-compressed-data</string>
 			</array>
 			<key>QLSupportsSearchableItems</key>
 			<false/>

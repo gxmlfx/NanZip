@@ -4,7 +4,8 @@ import FinderSync
 final class FinderSync: FIFinderSync {
     private let archiveExtensions: Set<String> = [
         "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
-        "xz", "txz", "zst", "tzst", "cab", "iso", "cpio", "001"
+        "xz", "txz", "zst", "tzst", "cab", "iso", "cpio", "001",
+        "dmg", "wim", "msi", "xar", "pkg", "rpm", "deb", "lzh", "arj", "z", "zipx"
     ]
 
     override init() {

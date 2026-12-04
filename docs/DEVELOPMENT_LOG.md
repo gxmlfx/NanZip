@@ -307,7 +307,13 @@ Changes:
 - Archive files and folders can be dragged out to Finder. A lazy file representation extracts the entry (or the selected folder subtree) to a temporary directory only when the drop requests it, then hands Finder the resulting file URL.
 - `swift build` and the signed bundle build pass. Smart extraction was re-verified with a fixture (files appear under the expected parent) and with the reported ZIP (155 files extracted into `data/800nm_0.03`). Drag-out and disclosure rows could not be exercised without screen/accessibility permission.
 
-## 2026-12-04 — Keka-style background progress
+## 2026-12-04 — Broader format registration
+
+- Registered engine-backed archive types beyond the original list: DMG, WIM, MSI, XAR, PKG, RPM, DEB, LZH, ARJ and Z. They now appear in the Open panel, Finder Sync archive actions, document types, and the app's supported-extension set.
+- Quick Look now also advertises BZIP2, XZ and Zstandard archives.
+- Format support still depends on the bundled 7-Zip engine; this is registration coverage, not a new engine claim. DMG/ISO are read-only.
+
+
 
 - Added a floating `NSPanel` progress HUD for Finder/Services extractions: archive name, determinate progress bar, percentage, current entry and Cancel. It uses standard AppKit/SwiftUI controls and does not activate the app when shown.
 - Finder actions now open `nanzip://` with `activates = false`, so the app is not brought forward. When the app was launched only for the quick action, the main window is ordered out and made fully transparent, the Dock icon is hidden (accessory policy), and the process exits as soon as extraction finishes.

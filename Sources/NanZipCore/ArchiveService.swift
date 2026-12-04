@@ -3,7 +3,8 @@ import Foundation
 public enum ArchiveService {
     public static let supportedExtensions: Set<String> = [
         "zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2",
-        "xz", "txz", "zst", "tzst", "cab", "iso", "cpio", "lz", "lzma", "z", "001"
+        "xz", "txz", "zst", "tzst", "cab", "iso", "cpio", "lz", "lzma", "z", "001",
+        "dmg", "wim", "msi", "xar", "pkg", "rpm", "deb", "lzh", "arj", "zipx"
     ]
 
     public static func listArchive(

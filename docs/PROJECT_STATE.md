@@ -43,7 +43,7 @@ Minimum deployment target: macOS 14
 - Keka-style floating progress panel for Finder/Services extraction, with cancel, percentage and current entry.
 - Background extraction from the Finder menu never activates the app, shows no main window and opens no Finder window; the process exits when the operation finishes.
 - Persistent native column width/order/visibility customization.
-- Archive browsing, folder navigation, filtering, preview and nested browsing.
+- Supported archive extensions now include DMG, WIM, MSI, XAR, PKG, RPM, DEB, LZH, ARJ and Z in the Open panel, Finder menu, document types and Quick Look (engine-dependent, read-only for images/packages).
 - Add, replace, delete and test archive entries.
 - Extract all/selected with Smart Extract, Extract Here, archive-named folder and custom folder rules.
 - Ask, overwrite, skip, keep-both and newer-only conflict handling.

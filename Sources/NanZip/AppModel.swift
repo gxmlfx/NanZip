@@ -89,6 +89,7 @@ final class AppModel: ObservableObject {
     private var previewWorkingDirectory: URL?
     private var quickActionObserver: NSObjectProtocol?
     private var pendingQuickExtractionPolicy: ExtractionDestinationPolicy?
+    private var pendingQuickTest = false
     private var retainedSecurityScopes: [URL] = []
     private var quickActionProgressController: QuickActionProgressController?
     private var isBackgroundQuickAction = false
@@ -539,11 +540,18 @@ final class AppModel: ObservableObject {
                         )
                     }
                 }
+                if pendingQuickTest {
+                    pendingQuickTest = false
+                    DispatchQueue.main.async { [weak self] in
+                        self?.testCurrentArchive()
+                    }
+                }
             } catch {
                 if Task.isCancelled { return }
                 isLoading = false
                 activeXPCOperationID = nil
                 pendingQuickExtractionPolicy = nil
+                pendingQuickTest = false
                 items = []
                 presentBackgroundError(error)
                 handle(error)
@@ -1247,7 +1255,7 @@ final class AppModel: ObservableObject {
         switch action {
         case .extractSmart, .extractHere, .extractChoose:
             break
-        case .compress, .extract:
+        case .compress, .extract, .test:
             return
         }
         guard !isBackgroundQuickAction else { return }
@@ -1351,6 +1359,9 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 self?.presentDestinationPanel()
             }
+        case .test:
+            pendingQuickTest = true
+            openArchive(first)
         }
     }
 
@@ -1379,6 +1390,8 @@ final class AppModel: ObservableObject {
             handleQuickAction(NanZipQuickActionPayload(action: .extractChoose, urls: urls))
         case "compress":
             handleQuickAction(NanZipQuickActionPayload(action: .compress, urls: urls))
+        case "test":
+            handleQuickAction(NanZipQuickActionPayload(action: .test, urls: urls))
         default:
             handleDroppedURLs(urls)
         }

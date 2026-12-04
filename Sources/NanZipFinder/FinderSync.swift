@@ -39,6 +39,7 @@ final class FinderSync: FIFinderSync {
             submenu.addItem(menuItem(title: "解压到当前目录", action: #selector(extractHereSelection(_:))))
             submenu.addItem(menuItem(title: "解压到指定文件夹…", action: #selector(extractChooseSelection(_:))))
             submenu.addItem(.separator())
+            submenu.addItem(menuItem(title: "测试归档", action: #selector(testSelection(_:))))
             submenu.addItem(menuItem(title: "在 NanZip 中打开", action: #selector(extractSelection(_:))))
         }
 
@@ -65,6 +66,10 @@ final class FinderSync: FIFinderSync {
 
     @objc private func extractChooseSelection(_ sender: Any?) {
         openMainApp(action: "extract-choose", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
+    }
+
+    @objc private func testSelection(_ sender: Any?) {
+        openMainApp(action: "test", urls: FIFinderSyncController.default().selectedItemURLs() ?? [])
     }
 
     private func menuItem(title: String, action: Selector) -> NSMenuItem {

@@ -74,6 +74,7 @@ enum NanZipQuickAction: String {
     case extractSmart = "smart-extract"
     case extractHere = "extract-here"
     case extractChoose = "extract-choose"
+    case test
 }
 
 struct NanZipQuickActionPayload {

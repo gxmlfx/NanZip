@@ -53,12 +53,14 @@ public enum CompressionFormat: String, CaseIterable, Codable, Sendable {
 }
 
 public enum CompressionLevel: Int, CaseIterable, Codable, Sendable {
+    case none = 0
     case fast = 1
     case balanced = 6
     case maximum = 9
 
     public var title: String {
         switch self {
+        case .none: return "仅打包"
         case .fast: return "快速"
         case .balanced: return "平衡"
         case .maximum: return "最小体积"
